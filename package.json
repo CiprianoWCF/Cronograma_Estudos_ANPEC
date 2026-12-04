@@ -8,12 +8,13 @@
   "scripts": {
     "start": "node server.mjs",
     "dev:desktop": "electron .",
-    "build:mac": "electron-builder --mac",
-    "build:win": "electron-builder --win"
+    "build:mac": "electron-builder --mac --publish never",
+    "build:win": "electron-builder --win --publish never"
   },
   "build": {
     "appId": "local.cronograma.anpec",
     "productName": "Cronograma ANPEC",
+    "publish": null,
     "directories": {
       "output": "dist",
       "buildResources": "assets"
