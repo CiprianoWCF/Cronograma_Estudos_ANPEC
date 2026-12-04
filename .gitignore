@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+.DS_Store
+Pauta ANPEC.app/
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+*.log

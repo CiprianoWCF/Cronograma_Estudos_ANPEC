@@ -1,0 +1,457 @@
+import {
+  ANPEC_DISCIPLINES,
+  getAllModuleItems,
+  getDisciplineById,
+  getItemPriority,
+  getItemProgress,
+  getItemRef,
+  getModuleById,
+} from './anpec-catalog.js';
+
+export const COLOR_PALETTE = {
+  cobalt: { label: 'Cobalto', color: '#1D4ED8', tint: '#EFF4FF', border: 'rgba(29, 78, 216, 0.28)' },
+  emerald: { label: 'Esmeralda', color: '#0F766E', tint: '#ECFAF7', border: 'rgba(15, 118, 110, 0.28)' },
+  plum: { label: 'Ameixa', color: '#7E22CE', tint: '#F6EEFF', border: 'rgba(126, 34, 206, 0.28)' },
+  amber: { label: 'Âmbar', color: '#B45309', tint: '#FEF6E7', border: 'rgba(180, 83, 9, 0.28)' },
+  crimson: { label: 'Carmim', color: '#BE123C', tint: '#FFF0F3', border: 'rgba(190, 18, 60, 0.28)' },
+  petrol: { label: 'Petróleo', color: '#0369A1', tint: '#EDF8FF', border: 'rgba(3, 105, 161, 0.28)' },
+};
+
+export const WEEKDAY_SHORT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+export const MONTH_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+export {
+  ANPEC_DISCIPLINES,
+  getAllModuleItems,
+  getDisciplineById,
+  getItemPriority,
+  getItemProgress,
+  getItemRef,
+  getModuleById,
+};
+
+let fallbackSeq = 0;
+
+export function createId(prefix = 'id') {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${prefix}-${hex}`;
+  }
+  fallbackSeq += 1;
+  return `${prefix}-${Date.now().toString(36)}-${fallbackSeq.toString(36)}`;
+}
+
+export function parseLocalDate(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function toISODate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDays(date, days) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+export function getWeekStart(date = new Date()) {
+  const local = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = local.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  return addDays(local, diff);
+}
+
+export function getWeekDays(weekStartDate) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = addDays(weekStartDate, i);
+    return {
+      index: i,
+      date,
+      iso: toISODate(date),
+      weekday: WEEKDAY_SHORT[i],
+      dayNum: date.getDate(),
+      monthShort: MONTH_SHORT[date.getMonth()],
+    };
+  });
+}
+
+export function formatWeekRange(weekStartDate) {
+  const end = addDays(weekStartDate, 6);
+  const startDay = weekStartDate.getDate();
+  const endDay = end.getDate();
+  const startMonth = MONTH_SHORT[weekStartDate.getMonth()];
+  const endMonth = MONTH_SHORT[end.getMonth()];
+  const year = end.getFullYear();
+  if (startMonth === endMonth) {
+    return `${startDay}–${endDay} ${endMonth} ${year}`;
+  }
+  return `${startDay} ${startMonth} – ${endDay} ${endMonth} ${year}`;
+}
+
+export function slotToTime(slot) {
+  const totalMinutes = slot * 15;
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatMinutes(totalMinutes) {
+  const mins = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+export function getSwatch(colorKey) {
+  return COLOR_PALETTE[colorKey] || COLOR_PALETTE.cobalt;
+}
+
+export function getBlockPlannedMinutes(block) {
+  const startSlot = Math.min(96, Math.max(0, Number(block?.startSlot ?? 0)));
+  const endSlot = Math.min(96, Math.max(0, Number(block?.endSlot ?? 0)));
+  if (!Number.isFinite(startSlot) || !Number.isFinite(endSlot)) return 15;
+  return Math.max(15, (endSlot - startSlot) * 15);
+}
+
+export function setItemProgressField(state, itemId, patch) {
+  if (!state.progress) state.progress = {};
+  const existing = state.progress[itemId] || {};
+  const next = { ...existing, ...patch };
+  state.progress[itemId] = next;
+}
+
+export function computeForecastDate(pendingCount, weeklyRate) {
+  if (pendingCount <= 0) return 'Concluído';
+  const rate = Number(weeklyRate || 0);
+  if (rate <= 0) return '—';
+  const daysNeeded = Math.ceil((pendingCount / rate) * 7);
+  const target = addDays(new Date(), daysNeeded);
+  const dd = String(target.getDate()).padStart(2, '0');
+  const mm = String(target.getMonth() + 1).padStart(2, '0');
+  const yyyy = target.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+export function computeAnpecMetrics(state) {
+  const strategy = state.settings?.strategy || 'extensivo';
+  const weeklyActivitiesGoal = Number(state.settings?.weeklyActivitiesGoal ?? 100);
+  const weeklyQuestionsGoal = Number(state.settings?.weeklyQuestionsGoal ?? 100);
+
+  const emptyPhase = () => ({
+    totalItems: 0,
+    includedItems: 0,
+    doneItems: 0,
+    totalCount: 0,
+    includedCount: 0,
+    doneCount: 0,
+    pendingCount: 0,
+    byPriority: {
+      3: { included: 0, done: 0 },
+      2: { included: 0, done: 0 },
+      1: { included: 0, done: 0 },
+    },
+  });
+
+  const aprendendo = emptyPhase();
+  const praticando = emptyPhase();
+  const byDiscipline = new Map();
+  const reviewItems = [];
+
+  for (const disc of ANPEC_DISCIPLINES) {
+    const dAprendendo = emptyPhase();
+    const dPraticando = emptyPhase();
+
+    for (const mod of disc.modules) {
+      for (const item of getAllModuleItems(mod)) {
+        const prog = getItemProgress(state, item);
+        const prio = getItemPriority(item, strategy);
+        const target = item.phase === 'aprendendo' ? aprendendo : praticando;
+        const dTarget = item.phase === 'aprendendo' ? dAprendendo : dPraticando;
+
+        target.totalItems += 1;
+        target.totalCount += item.totalCount;
+        dTarget.totalItems += 1;
+        dTarget.totalCount += item.totalCount;
+
+        if (prog.included) {
+          target.includedItems += 1;
+          target.includedCount += item.totalCount;
+          target.doneCount += prog.doneCount;
+          if (prog.isDone) target.doneItems += 1;
+          target.byPriority[prio].included += item.totalCount;
+          target.byPriority[prio].done += prog.doneCount;
+
+          dTarget.includedItems += 1;
+          dTarget.includedCount += item.totalCount;
+          dTarget.doneCount += prog.doneCount;
+          if (prog.isDone) dTarget.doneItems += 1;
+          dTarget.byPriority[prio].included += item.totalCount;
+          dTarget.byPriority[prio].done += prog.doneCount;
+        }
+
+        if (prog.needsReview) {
+          reviewItems.push({ disc, mod, item, progress: prog, priority: prio });
+        }
+      }
+    }
+
+    dAprendendo.pendingCount = Math.max(0, dAprendendo.includedCount - dAprendendo.doneCount);
+    dPraticando.pendingCount = Math.max(0, dPraticando.includedCount - dPraticando.doneCount);
+    byDiscipline.set(disc.id, { disc, aprendendo: dAprendendo, praticando: dPraticando });
+  }
+
+  aprendendo.pendingCount = Math.max(0, aprendendo.includedCount - aprendendo.doneCount);
+  praticando.pendingCount = Math.max(0, praticando.includedCount - praticando.doneCount);
+  aprendendo.forecastDate = computeForecastDate(aprendendo.pendingCount, weeklyActivitiesGoal);
+  praticando.forecastDate = computeForecastDate(praticando.pendingCount, weeklyQuestionsGoal);
+
+  return {
+    strategy,
+    aprendendo,
+    praticando,
+    byDiscipline,
+    reviewItems,
+  };
+}
+
+export function recordProgressDelta(state, item, delta) {
+  if (!delta) return;
+  const ref = getItemRef(item.id);
+  if (!ref) return;
+  const weekIso = toISODate(getWeekStart(new Date()));
+  if (!state.history || typeof state.history !== 'object') {
+    state.history = {};
+  }
+  if (!state.history[weekIso]) {
+    state.history[weekIso] = { aprendendo: {}, praticando: {} };
+  }
+  const phaseBucket = state.history[weekIso][item.phase] || (state.history[weekIso][item.phase] = {});
+  const discId = ref.disc.id;
+  phaseBucket[discId] = Math.max(0, Number(phaseBucket[discId] || 0) + delta);
+}
+
+export function computeEvolutionSeries(state) {
+  const currentMonday = getWeekStart(new Date());
+  const currentWeekIso = toISODate(currentMonday);
+  const history = state.history && typeof state.history === 'object' ? state.history : {};
+
+  const minFloorMonday = addDays(currentMonday, -7 * 260); // 5-year lower bound
+  let earliestMonday = addDays(currentMonday, -35); // 6 weeks window by default
+  for (const key of Object.keys(history)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+      const parsed = parseLocalDate(key);
+      if (!Number.isNaN(parsed.getTime()) && parsed >= minFloorMonday && parsed < earliestMonday) {
+        earliestMonday = parsed;
+      }
+    }
+  }
+
+  const weekIsos = [];
+  let cursor = earliestMonday;
+  while (cursor <= currentMonday) {
+    weekIsos.push(toISODate(cursor));
+    cursor = addDays(cursor, 7);
+  }
+  if (!weekIsos.includes(currentWeekIso)) {
+    weekIsos.push(currentWeekIso);
+  }
+
+  const labels = weekIsos.map((iso) => {
+    const [, m, d] = iso.split('-');
+    return `${d}/${m}`;
+  });
+
+  // Compute current total done per discipline & phase to reconcile pre-history progress
+  const actualTotals = { aprendendo: {}, praticando: {} };
+  for (const disc of ANPEC_DISCIPLINES) {
+    let apDone = 0;
+    let prDone = 0;
+    for (const mod of disc.modules) {
+      for (const item of getAllModuleItems(mod)) {
+        const prog = getItemProgress(state, item);
+        if (item.phase === 'aprendendo') apDone += prog.doneCount;
+        else prDone += prog.doneCount;
+      }
+    }
+    actualTotals.aprendendo[disc.id] = apDone;
+    actualTotals.praticando[disc.id] = prDone;
+  }
+
+  const buildPhase = (phase) => {
+    const weeklyByDisc = {};
+    const cumulativeByDisc = {};
+
+    for (const disc of ANPEC_DISCIPLINES) {
+      let histSum = 0;
+      const arr = weekIsos.map((iso) => {
+        const val = Math.max(0, Number(history[iso]?.[phase]?.[disc.id] || 0));
+        histSum += val;
+        return val;
+      });
+      const currentActual = actualTotals[phase][disc.id] || 0;
+      if (currentActual > histSum && arr.length > 0) {
+        arr[arr.length - 1] += currentActual - histSum;
+      }
+      weeklyByDisc[disc.id] = arr;
+
+      let running = 0;
+      cumulativeByDisc[disc.id] = arr.map((v) => {
+        running += v;
+        return running;
+      });
+    }
+
+    const weeklyTotal = weekIsos.map((_, i) =>
+      ANPEC_DISCIPLINES.reduce((sum, d) => sum + weeklyByDisc[d.id][i], 0)
+    );
+    let runningTotal = 0;
+    const cumulativeTotal = weeklyTotal.map((v) => {
+      runningTotal += v;
+      return runningTotal;
+    });
+
+    return {
+      weekly: { byDisc: weeklyByDisc, total: weeklyTotal },
+      cumulative: { byDisc: cumulativeByDisc, total: cumulativeTotal },
+    };
+  };
+
+  return {
+    weekIsos,
+    labels,
+    aprendendo: buildPhase('aprendendo'),
+    praticando: buildPhase('praticando'),
+  };
+}
+
+export function computeStudyTimeSlices(state, weekStart, { scope = 'week', source = 'planned' } = {}) {
+  const weekDateSet = scope === 'week' ? new Set(getWeekDays(weekStart).map((d) => d.iso)) : null;
+  const minsMap = new Map(ANPEC_DISCIPLINES.map((d) => [d.id, 0]));
+  let totalMinutes = 0;
+
+  for (const block of state.blocks || []) {
+    if (block.kind === 'personal') continue;
+    if (weekDateSet && !weekDateSet.has(block.date)) continue;
+
+    const mins = source === 'actual' ? Math.max(0, Number(block.actualMinutes || 0)) : getBlockPlannedMinutes(block);
+    if (mins <= 0) continue;
+
+    const entries = Array.isArray(block.entries) ? block.entries : [];
+    if (entries.length === 0) continue;
+
+    const share = mins / entries.length;
+    for (const en of entries) {
+      if (minsMap.has(en.disciplineId)) {
+        minsMap.set(en.disciplineId, minsMap.get(en.disciplineId) + share);
+        totalMinutes += share;
+      }
+    }
+  }
+
+  const slices = ANPEC_DISCIPLINES.map((disc) => {
+    const minutes = minsMap.get(disc.id) || 0;
+    const sw = getSwatch(disc.colorKey);
+    const pct = totalMinutes > 0 ? Math.round((minutes / totalMinutes) * 100) : 0;
+    return { disc, color: sw.color, minutes, pct };
+  });
+
+  return { totalMinutes, slices };
+}
+
+export function computeWeekSummary(state, weekStart) {
+  const weekDateSet = new Set(getWeekDays(weekStart).map((d) => d.iso));
+  const weekBlocks = (state.blocks || []).filter((b) => weekDateSet.has(b.date));
+
+  let plannedStudyMins = 0;
+  let actualStudyMins = 0;
+  let plannedPersonalMins = 0;
+  const weekDiscMins = new Map(ANPEC_DISCIPLINES.map((d) => [d.id, { planned: 0, actual: 0 }]));
+
+  for (const block of weekBlocks) {
+    const planned = getBlockPlannedMinutes(block);
+    const actual = Number(block.actualMinutes || 0);
+    if (block.kind === 'personal') {
+      plannedPersonalMins += planned;
+    } else {
+      plannedStudyMins += planned;
+      actualStudyMins += actual;
+      const entries = Array.isArray(block.entries) ? block.entries : [];
+      if (entries.length > 0) {
+        const shareP = planned / entries.length;
+        const shareA = actual / entries.length;
+        for (const en of entries) {
+          const row = weekDiscMins.get(en.disciplineId);
+          if (row) {
+            row.planned += shareP;
+            row.actual += shareA;
+          }
+        }
+      }
+    }
+  }
+
+  return { plannedStudyMins, actualStudyMins, plannedPersonalMins, weekDiscMins };
+}
+
+/**
+ * Splits overlapping blocks within the same day into side-by-side lanes
+ * so concurrent study/personal blocks never hide one another.
+ */
+export function layoutDayBlocks(blocks) {
+  const sorted = [...blocks].sort((a, b) => a.startSlot - b.startSlot || b.endSlot - a.endSlot);
+  const clusters = [];
+
+  for (const block of sorted) {
+    const lastCluster = clusters[clusters.length - 1];
+    if (lastCluster && block.startSlot < lastCluster.maxEnd) {
+      lastCluster.blocks.push(block);
+      lastCluster.maxEnd = Math.max(lastCluster.maxEnd, block.endSlot);
+    } else {
+      clusters.push({ blocks: [block], maxEnd: block.endSlot });
+    }
+  }
+
+  const laidOut = [];
+  for (const cluster of clusters) {
+    const laneEnds = [];
+    const assigned = [];
+    for (const block of cluster.blocks) {
+      let laneIndex = laneEnds.findIndex((endSlot) => endSlot <= block.startSlot);
+      if (laneIndex === -1) {
+        laneIndex = laneEnds.length;
+        laneEnds.push(block.endSlot);
+      } else {
+        laneEnds[laneIndex] = block.endSlot;
+      }
+      assigned.push({ block, laneIndex });
+    }
+    const totalLanes = Math.max(1, laneEnds.length);
+    for (const item of assigned) {
+      laidOut.push({
+        block: item.block,
+        laneIndex: item.laneIndex,
+        totalLanes,
+      });
+    }
+  }
+  return laidOut;
+}
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}

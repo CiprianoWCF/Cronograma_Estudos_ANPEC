@@ -1,0 +1,74 @@
+{
+  "name": "pauta-agenda",
+  "version": "1.0.0",
+  "description": "Cronograma ANPEC — Planejador local de horários de estudo, disciplinas ANPEC, controle de tempo e agenda pessoal.",
+  "author": "Cronograma ANPEC",
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev:desktop": "electron .",
+    "build:mac": "electron-builder --mac",
+    "build:win": "electron-builder --win"
+  },
+  "build": {
+    "appId": "local.cronograma.anpec",
+    "productName": "Cronograma ANPEC",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "electron/**/*",
+      "public/**/*",
+      "server.mjs",
+      "package.json",
+      "!data/**",
+      "!dist/**",
+      "!Pauta ANPEC.app/**"
+    ],
+    "mac": {
+      "icon": "assets/AppIcon.icns",
+      "category": "public.app-category.education",
+      "identity": null,
+      "target": [
+        "dmg",
+        "dir"
+      ]
+    },
+    "dmg": {
+      "title": "Cronograma ANPEC"
+    },
+    "win": {
+      "icon": "assets/app-icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Cronograma-ANPEC-Windows-Portable.exe"
+    },
+    "nsis": {
+      "artifactName": "Cronograma-ANPEC-Windows-Instalador.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}
