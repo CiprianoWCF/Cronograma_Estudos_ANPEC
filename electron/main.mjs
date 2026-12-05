@@ -1,9 +1,10 @@
-import { app, BrowserWindow, globalShortcut, Menu, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, Menu, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server.mjs';
+import { startLocalApi } from './local-api.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +15,7 @@ const sessionToken = crypto.randomBytes(32).toString('hex');
 let mainWindow = null;
 let timerWidgetWindow = null;
 let serverHandle = null;
+let localApiHandle = null;
 let webRequestHookRegistered = false;
 
 function migrateLegacyDataIfNeeded(userDataDir) {
@@ -120,6 +122,14 @@ function buildAppMenu() {
             });
           },
         },
+        {
+          label: 'API Local (porta 8080)...',
+          click: () => {
+            showLocalApiStatusDialog().catch((err) => {
+              console.error('[Pauta] Falha ao exibir status da API local:', err);
+            });
+          },
+        },
         { type: 'separator' },
         { role: 'minimize', label: 'Minimizar' },
         { role: 'close', label: 'Fechar' },
@@ -131,8 +141,8 @@ function buildAppMenu() {
 }
 
 async function ensureServerRunning() {
+  const userDataDir = app.getPath('userData');
   if (!serverHandle) {
-    const userDataDir = app.getPath('userData');
     migrateLegacyDataIfNeeded(userDataDir);
     serverHandle = await startServer({
       port: 0,
@@ -141,7 +151,60 @@ async function ensureServerRunning() {
       authToken: sessionToken,
     });
   }
+  if (!localApiHandle) {
+    try {
+      localApiHandle = await startLocalApi({
+        port: 8080,
+        dataDir: userDataDir,
+        store: serverHandle.store,
+        onMutated: () => {
+          serverHandle?.notifyStateChanged?.();
+        },
+      });
+    } catch (err) {
+      console.error('[Pauta] Falha ao iniciar API local na porta 8080:', err?.message || err);
+    }
+  }
   return new URL(serverHandle.url).origin;
+}
+
+async function showLocalApiStatusDialog() {
+  const userDataDir = app.getPath('userData');
+  const tokenFile = localApiHandle?.tokenFile || path.join(userDataDir, 'api-token');
+  const active = Boolean(localApiHandle?.isRunning);
+  const endpoints = active
+    ? localApiHandle.hosts.map((host) => `• http://${host}:${localApiHandle.port}`).join('\n')
+    : '• Nenhum endereço ativo';
+  const errorLines =
+    localApiHandle?.errors?.length > 0
+      ? `\nAvisos:\n${localApiHandle.errors.map((e) => `• ${e.host}: ${e.message}`).join('\n')}`
+      : '';
+
+  const message = active
+    ? `API Local ativa na porta ${localApiHandle.port}`
+    : 'API Local indisponível (porta 8080 ocupada ou erro ao iniciar)';
+  const detail = [
+    `Endereços em escuta:\n${endpoints}`,
+    `Arquivo do token Bearer (permissão 600):\n${tokenFile}`,
+    'Use o botão "Copiar Token" ou leia o arquivo acima quando precisar configurar o assistente.',
+  ].join('\n\n') + errorLines;
+
+  const canCopy = typeof localApiHandle?.readToken === 'function';
+  const buttons = canCopy ? ['Fechar', 'Copiar Token'] : ['Fechar'];
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const result = await dialog.showMessageBox(parent, {
+    type: active ? 'info' : 'warning',
+    title: 'API Local — Cronograma ANPEC',
+    message,
+    detail,
+    buttons,
+    defaultId: 0,
+    cancelId: 0,
+  });
+
+  if (canCopy && result.response === 1) {
+    clipboard.writeText(localApiHandle.readToken());
+  }
 }
 
 function registerSessionTokenHook(targetSession, localOrigin) {
@@ -364,6 +427,10 @@ app.on('will-quit', () => {
 });
 
 app.on('before-quit', () => {
+  if (localApiHandle) {
+    localApiHandle.close().catch(() => {});
+    localApiHandle = null;
+  }
   if (serverHandle?.server) {
     serverHandle.server.close();
     serverHandle = null;

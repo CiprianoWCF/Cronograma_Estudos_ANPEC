@@ -268,24 +268,48 @@ export function startServer({
   authToken = null,
 } = {}) {
   const dataFile = path.join(dataDir, 'pauta-data.json');
+  const backupFile = path.join(dataDir, 'pauta-data.json.bak');
   let boundPort = port;
+  let writeQueue = Promise.resolve();
+  const sseClients = new Set();
+
+  function runSerialized(task) {
+    const result = writeQueue.then(task, task);
+    writeQueue = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  function safeUnlink(filePath) {
+    try {
+      if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
 
   function writeStateToDisk(payload) {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const tmpFile = `${dataFile}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    const nonce = crypto.randomBytes(6).toString('hex');
+    const tmpFile = `${dataFile}.${process.pid}.${nonce}.tmp`;
+    const tmpBackupFile = `${backupFile}.${process.pid}.${nonce}.tmp`;
     try {
       fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), {
         encoding: 'utf-8',
         mode: 0o600,
         flag: 'wx',
       });
+      if (fs.existsSync(dataFile) && fs.lstatSync(dataFile).isFile()) {
+        fs.copyFileSync(dataFile, tmpBackupFile);
+        fs.chmodSync(tmpBackupFile, 0o600);
+        fs.renameSync(tmpBackupFile, backupFile);
+      }
       fs.renameSync(tmpFile, dataFile);
     } catch (err) {
-      try {
-        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-      } catch {
-        // ignore cleanup errors
-      }
+      safeUnlink(tmpFile);
+      safeUnlink(tmpBackupFile);
       throw err;
     }
   }
@@ -326,7 +350,53 @@ export function startServer({
     return JSON.parse(raw);
   }
 
+  function mutateState(mutator) {
+    return runSerialized(async () => {
+      const current = readStateFromDisk();
+      const draft = structuredClone(current);
+      const outcome = await mutator(draft);
+      const nextState =
+        outcome && isPlainObject(outcome) && Object.prototype.hasOwnProperty.call(outcome, 'nextState')
+          ? outcome.nextState
+          : draft;
+      const result =
+        outcome && isPlainObject(outcome) && Object.prototype.hasOwnProperty.call(outcome, 'result')
+          ? outcome.result
+          : outcome;
+      const validationError = validateStatePayload(nextState);
+      if (validationError) {
+        const err = new Error(validationError);
+        err.statusCode = 400;
+        throw err;
+      }
+      writeStateToDisk(nextState);
+      return { state: nextState, result };
+    });
+  }
+
+  function notifyStateChanged() {
+    const payload = `event: state-updated\ndata: ${JSON.stringify({ updatedAt: new Date().toISOString() })}\n\n`;
+    for (const client of sseClients) {
+      try {
+        client.write(payload);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+
   ensureDataFile();
+
+  const keepAliveTimer = setInterval(() => {
+    for (const client of sseClients) {
+      try {
+        client.write(': ping\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }, 25000);
+  keepAliveTimer.unref?.();
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -388,6 +458,22 @@ export function startServer({
         return;
       }
 
+      if (pathname === '/api/events' && req.method === 'GET') {
+        res.setTimeout(0);
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        res.write(': connected\n\n');
+        sseClients.add(res);
+        req.on('close', () => {
+          sseClients.delete(res);
+        });
+        return;
+      }
+
       if (pathname === '/api/state' && req.method === 'GET') {
         const state = readStateFromDisk();
         sendJson(res, 200, state);
@@ -420,7 +506,7 @@ export function startServer({
           return;
         }
 
-        writeStateToDisk(parsed);
+        await runSerialized(() => writeStateToDisk(parsed));
         sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
         return;
       }
@@ -443,6 +529,17 @@ export function startServer({
 
   server.requestTimeout = 15000;
   server.headersTimeout = 10000;
+  server.on('close', () => {
+    clearInterval(keepAliveTimer);
+    for (const client of sseClients) {
+      try {
+        client.end();
+      } catch {
+        // ignore close errors
+      }
+    }
+    sseClients.clear();
+  });
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -456,6 +553,14 @@ export function startServer({
         port: actualPort,
         url: `http://${host}:${actualPort}`,
         dataFile,
+        backupFile,
+        store: {
+          dataFile,
+          backupFile,
+          readState: () => readStateFromDisk(),
+          mutateState,
+        },
+        notifyStateChanged,
       });
     });
   });

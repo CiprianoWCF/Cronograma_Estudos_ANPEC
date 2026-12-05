@@ -601,12 +601,49 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+let stateEventSource = null;
+let stateReloadInFlight = false;
+let stateReloadQueued = false;
+
+async function reloadStateFromDisk() {
+  if (stateReloadInFlight) {
+    stateReloadQueued = true;
+    return;
+  }
+  stateReloadInFlight = true;
+  try {
+    do {
+      stateReloadQueued = false;
+      appState = await loadState();
+      renderAll();
+      timerCtrl.render();
+    } while (stateReloadQueued);
+  } catch (err) {
+    console.error('[Pauta] Falha ao recarregar dados externos:', err);
+  } finally {
+    stateReloadInFlight = false;
+  }
+}
+
+function connectStateEvents() {
+  if (typeof EventSource !== 'function' || stateEventSource) return;
+  stateEventSource = new EventSource('/api/events');
+  stateEventSource.addEventListener('state-updated', () => {
+    reloadStateFromDisk();
+  });
+  window.addEventListener('beforeunload', () => {
+    stateEventSource?.close();
+    stateEventSource = null;
+  });
+}
+
 // Boot
 async function init() {
   try {
     appState = await loadState();
     renderAll();
     timerCtrl.render();
+    connectStateEvents();
   } catch (err) {
     console.error('[Pauta] Falha ao iniciar:', err);
     gridContainer.innerHTML = `<div class="empty-state">Não foi possível carregar os dados locais: ${escapeHtml(err.message)}</div>`;

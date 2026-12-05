@@ -1,0 +1,883 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import {
+  ANPEC_DISCIPLINES,
+  getDisciplineById,
+  getItemRef,
+  getModuleById,
+} from '../public/js/anpec-catalog.js';
+
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const QUESTION_REF_RE = /^\d{4}\/Q\d+$/;
+const VALID_PHASES = new Set(['aprendendo', 'praticando']);
+const VALID_DISCIPLINE_IDS = new Set(ANPEC_DISCIPLINES.map((d) => d.id));
+const ALL_MODULE_IDS = new Set(
+  ANPEC_DISCIPLINES.flatMap((d) => d.modules.map((m) => m.id)),
+);
+const DIFFICULTY_NORMALIZATION = new Map([
+  ['facil', 'facil'],
+  ['media', 'media'],
+  ['medio', 'media'],
+  ['dificil', 'dificil'],
+]);
+
+const API_SECURITY_HEADERS = Object.freeze({
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+});
+
+class ApiError extends Error {
+  constructor(statusCode, message, extra = null) {
+    super(message);
+    this.statusCode = statusCode;
+    this.extra = extra;
+  }
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sendJson(res, statusCode, body) {
+  res.writeHead(statusCode, API_SECURITY_HEADERS);
+  res.end(JSON.stringify(body));
+}
+
+function getLocalTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentWeekStartIso() {
+  const now = new Date();
+  const local = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = local.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  const monday = new Date(local.getFullYear(), local.getMonth(), local.getDate() + diff);
+  const y = monday.getFullYear();
+  const m = String(monday.getMonth() + 1).padStart(2, '0');
+  const d = String(monday.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function isValidCalendarDate(value) {
+  if (typeof value !== 'string' || !ISO_DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+function isTailscaleIpv4(ip) {
+  if (typeof ip !== 'string') return false;
+  const parts = ip.split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n, idx) => !Number.isInteger(n) || n < 0 || n > 255 || String(n) !== parts[idx])) {
+    return false;
+  }
+  return nums[0] === 100 && nums[1] >= 64 && nums[1] <= 127;
+}
+
+export function getBindHosts(hostsOverride = null) {
+  const seen = new Set();
+  const addHost = (host) => {
+    if (typeof host !== 'string') return;
+    const trimmed = host.trim();
+    if (!trimmed || trimmed === '0.0.0.0' || trimmed === '::') return;
+    seen.add(trimmed);
+  };
+
+  if (Array.isArray(hostsOverride) && hostsOverride.length > 0) {
+    for (const h of hostsOverride) addHost(h);
+    if (seen.size === 0) addHost('127.0.0.1');
+    return Array.from(seen);
+  }
+
+  addHost('127.0.0.1');
+  const interfaces = os.networkInterfaces();
+  for (const entries of Object.values(interfaces)) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (!entry || entry.internal) continue;
+      if ((entry.family === 'IPv4' || entry.family === 4) && isTailscaleIpv4(entry.address)) {
+        addHost(entry.address);
+      }
+    }
+  }
+  return Array.from(seen);
+}
+
+export function ensureApiToken(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const tokenFile = path.join(dataDir, 'api-token');
+
+  if (fs.existsSync(tokenFile)) {
+    const stat = fs.lstatSync(tokenFile);
+    if (!stat.isFile()) {
+      throw new Error('Caminho do token da API não é um arquivo regular.');
+    }
+    fs.chmodSync(tokenFile, 0o600);
+    const existing = fs.readFileSync(tokenFile, 'utf-8').trim();
+    if (existing.length >= 16) {
+      return { token: existing, tokenFile };
+    }
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(tokenFile, `${token}\n`, {
+      encoding: 'utf-8',
+      mode: 0o600,
+      flag: 'wx',
+    });
+    fs.chmodSync(tokenFile, 0o600);
+    return { token, tokenFile };
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      fs.chmodSync(tokenFile, 0o600);
+      const existing = fs.readFileSync(tokenFile, 'utf-8').trim();
+      if (existing.length >= 16) {
+        return { token: existing, tokenFile };
+      }
+      fs.writeFileSync(tokenFile, `${token}\n`, { encoding: 'utf-8', mode: 0o600 });
+      fs.chmodSync(tokenFile, 0o600);
+      return { token, tokenFile };
+    }
+    throw err;
+  }
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let bytes = 0;
+    let aborted = false;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      bytes += chunk.length;
+      if (bytes > MAX_BODY_BYTES) {
+        aborted = true;
+        chunks.length = 0;
+        req.pause();
+        reject(new ApiError(413, 'Corpo da requisição excede o limite de 5MB.'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      const raw = Buffer.concat(chunks).toString('utf-8').trim();
+      if (!raw) {
+        reject(new ApiError(400, 'Corpo JSON vazio ou malformado.'));
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new ApiError(400, 'Corpo JSON malformado.'));
+      }
+    });
+    req.on('error', (err) => {
+      if (!aborted) reject(err);
+    });
+  });
+}
+
+function validateDisciplineAndModule(disciplineId, moduleId) {
+  if (typeof disciplineId !== 'string' || !getDisciplineById(disciplineId)) {
+    throw new ApiError(400, 'disciplineId inválido. Use: mat, est, micro ou macro.');
+  }
+  if (typeof moduleId !== 'string' || !ALL_MODULE_IDS.has(moduleId)) {
+    throw new ApiError(400, `moduleId "${String(moduleId || '')}" não existe no currículo do app.`);
+  }
+  if (!getModuleById(disciplineId, moduleId)) {
+    throw new ApiError(
+      400,
+      `Combinação incompatível: moduleId "${moduleId}" não pertence à disciplina "${disciplineId}".`,
+    );
+  }
+}
+
+function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}) {
+  if (!isPlainObject(input)) {
+    throw new ApiError(400, 'Cada questão deve ser um objeto JSON.');
+  }
+
+  const candidate = existing
+    ? {
+        id: existing.id,
+        date: input.date !== undefined ? input.date : existing.date,
+        disciplineId: input.disciplineId !== undefined ? input.disciplineId : existing.disciplineId,
+        moduleId: input.moduleId !== undefined ? input.moduleId : existing.moduleId,
+        phase: input.phase !== undefined ? input.phase : existing.phase,
+        questionRef: input.questionRef !== undefined ? input.questionRef : existing.questionRef,
+        difficulty: input.difficulty !== undefined ? input.difficulty : existing.difficulty,
+        elapsedSeconds:
+          input.elapsedSeconds !== undefined ? input.elapsedSeconds : (existing.elapsedSeconds ?? 0),
+        ...(input.note !== undefined
+          ? { note: input.note }
+          : existing.note !== undefined
+            ? { note: existing.note }
+            : {}),
+      }
+    : {
+        id,
+        date: input.date !== undefined ? input.date : getLocalTodayIso(),
+        disciplineId: input.disciplineId,
+        moduleId: input.moduleId,
+        phase: input.phase,
+        questionRef: input.questionRef,
+        difficulty: input.difficulty,
+        elapsedSeconds: input.elapsedSeconds !== undefined ? input.elapsedSeconds : 0,
+        ...(input.note !== undefined ? { note: input.note } : {}),
+      };
+
+  if (!isValidCalendarDate(candidate.date)) {
+    throw new ApiError(400, 'Campo "date" inválido. Use o formato AAAA-MM-DD com data válida.');
+  }
+
+  validateDisciplineAndModule(candidate.disciplineId, candidate.moduleId);
+
+  if (typeof candidate.phase !== 'string' || !VALID_PHASES.has(candidate.phase)) {
+    throw new ApiError(400, 'Campo "phase" inválido. Use "aprendendo" ou "praticando".');
+  }
+
+  if (typeof candidate.questionRef !== 'string' || !QUESTION_REF_RE.test(candidate.questionRef)) {
+    throw new ApiError(400, 'Campo "questionRef" inválido. Use o formato AAAA/Qn (ex: 2006/Q9).');
+  }
+
+  const normalizedDifficulty =
+    typeof candidate.difficulty === 'string'
+      ? DIFFICULTY_NORMALIZATION.get(candidate.difficulty)
+      : null;
+  if (!normalizedDifficulty) {
+    throw new ApiError(
+      400,
+      'Campo "difficulty" inválido. Use sem acento: "facil", "media" (ou "medio") ou "dificil".',
+    );
+  }
+  candidate.difficulty = normalizedDifficulty;
+
+  if (
+    !Number.isInteger(candidate.elapsedSeconds) ||
+    candidate.elapsedSeconds < 0 ||
+    candidate.elapsedSeconds > 86400
+  ) {
+    throw new ApiError(400, 'Campo "elapsedSeconds" deve ser um inteiro entre 0 e 86400.');
+  }
+
+  if (candidate.note !== undefined) {
+    if (typeof candidate.note !== 'string' || candidate.note.length > 500) {
+      throw new ApiError(400, 'Campo "note" deve ser texto com no máximo 500 caracteres.');
+    }
+  }
+
+  return candidate;
+}
+
+function validateBlockEntries(entries) {
+  if (!Array.isArray(entries)) {
+    throw new ApiError(400, 'Campo "entries" do bloco deve ser um array.');
+  }
+  return entries.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      throw new ApiError(400, `Entrada inválida em "entries[${index}]".`);
+    }
+    validateDisciplineAndModule(entry.disciplineId, entry.moduleId);
+    if (!Array.isArray(entry.itemIds)) {
+      throw new ApiError(400, `Campo "entries[${index}].itemIds" deve ser um array.`);
+    }
+    for (const itemId of entry.itemIds) {
+      if (typeof itemId !== 'string') {
+        throw new ApiError(400, `Item inválido em "entries[${index}].itemIds".`);
+      }
+      const ref = getItemRef(itemId);
+      if (!ref || ref.disc.id !== entry.disciplineId || ref.mod.id !== entry.moduleId) {
+        throw new ApiError(
+          400,
+          `Item "${itemId}" em "entries[${index}]" não pertence ao módulo "${entry.moduleId}".`,
+        );
+      }
+    }
+    return {
+      disciplineId: entry.disciplineId,
+      moduleId: entry.moduleId,
+      itemIds: [...entry.itemIds],
+    };
+  });
+}
+
+function validateAndNormalizeBlock(input, { existing = null, id = null } = {}) {
+  if (!isPlainObject(input)) {
+    throw new ApiError(400, 'O bloco deve ser um objeto JSON.');
+  }
+
+  const candidate = existing
+    ? {
+        id: existing.id,
+        kind: input.kind !== undefined ? input.kind : existing.kind,
+        date: input.date !== undefined ? input.date : existing.date,
+        startSlot: input.startSlot !== undefined ? input.startSlot : existing.startSlot,
+        endSlot: input.endSlot !== undefined ? input.endSlot : existing.endSlot,
+        title: input.title !== undefined ? input.title : (existing.title ?? ''),
+        notes: input.notes !== undefined ? input.notes : (existing.notes ?? ''),
+        actualMinutes: input.actualMinutes !== undefined ? input.actualMinutes : (existing.actualMinutes ?? 0),
+        ...(input.category !== undefined
+          ? { category: input.category }
+          : existing.category !== undefined
+            ? { category: existing.category }
+            : {}),
+        entries: input.entries !== undefined ? input.entries : (existing.entries ?? []),
+      }
+    : {
+        id,
+        kind: input.kind !== undefined ? input.kind : 'study',
+        date: input.date,
+        startSlot: input.startSlot,
+        endSlot: input.endSlot,
+        title: input.title !== undefined ? input.title : '',
+        notes: input.notes !== undefined ? input.notes : '',
+        actualMinutes: input.actualMinutes !== undefined ? input.actualMinutes : 0,
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        entries: input.entries !== undefined ? input.entries : [],
+      };
+
+  if (candidate.kind !== 'study' && candidate.kind !== 'personal') {
+    throw new ApiError(400, 'Campo "kind" inválido. Use "study" ou "personal".');
+  }
+
+  if (!isValidCalendarDate(candidate.date)) {
+    throw new ApiError(400, 'Campo "date" inválido. Use o formato AAAA-MM-DD com data válida.');
+  }
+
+  if (!Number.isInteger(candidate.startSlot) || !Number.isInteger(candidate.endSlot)) {
+    throw new ApiError(400, 'Campos "startSlot" e "endSlot" devem ser números inteiros.');
+  }
+  if (candidate.startSlot < 0 || candidate.startSlot > 95 || candidate.endSlot < 1 || candidate.endSlot > 96) {
+    throw new ApiError(400, 'Slots devem estar no intervalo válido de 0 a 96.');
+  }
+  if (candidate.endSlot <= candidate.startSlot) {
+    throw new ApiError(400, 'Campo "endSlot" deve ser maior que "startSlot".');
+  }
+
+  if (typeof candidate.title !== 'string' || candidate.title.length > 500) {
+    throw new ApiError(400, 'Campo "title" deve ser texto com no máximo 500 caracteres.');
+  }
+  if (typeof candidate.notes !== 'string' || candidate.notes.length > 2000) {
+    throw new ApiError(400, 'Campo "notes" deve ser texto com no máximo 2000 caracteres.');
+  }
+  if (!Number.isInteger(candidate.actualMinutes) || candidate.actualMinutes < 0 || candidate.actualMinutes > 1440) {
+    throw new ApiError(400, 'Campo "actualMinutes" deve ser um inteiro entre 0 e 1440.');
+  }
+  if (candidate.category !== undefined && (typeof candidate.category !== 'string' || candidate.category.length > 100)) {
+    throw new ApiError(400, 'Campo "category" deve ser texto com no máximo 100 caracteres.');
+  }
+
+  candidate.entries = validateBlockEntries(candidate.entries);
+  return candidate;
+}
+
+function generateUniqueId(prefix, existingIds) {
+  for (;;) {
+    const candidate = `${prefix}-${crypto.randomBytes(4).toString('hex')}`;
+    if (!existingIds.has(candidate)) {
+      existingIds.add(candidate);
+      return candidate;
+    }
+  }
+}
+
+function validateAndMergeSettings(currentSettings, patch) {
+  if (!isPlainObject(patch)) {
+    throw new ApiError(400, 'O corpo para /settings deve ser um objeto JSON.');
+  }
+  const allowedKeys = new Set([
+    'startHour',
+    'endHour',
+    'pomodoroMinutes',
+    'strategy',
+    'weeklyActivitiesGoal',
+    'weeklyQuestionsGoal',
+    'disciplineGoals',
+    'studentName',
+  ]);
+  const patchKeys = Object.keys(patch).filter((k) => allowedKeys.has(k));
+  if (patchKeys.length === 0) {
+    throw new ApiError(400, 'Nenhum campo válido de configuração foi informado.');
+  }
+
+  const next = structuredClone(currentSettings || {});
+
+  if (patch.startHour !== undefined) {
+    if (!Number.isInteger(patch.startHour) || patch.startHour < 0 || patch.startHour > 23) {
+      throw new ApiError(400, 'Campo "startHour" deve ser inteiro entre 0 e 23.');
+    }
+    next.startHour = patch.startHour;
+  }
+  if (patch.endHour !== undefined) {
+    if (!Number.isInteger(patch.endHour) || patch.endHour < 1 || patch.endHour > 24) {
+      throw new ApiError(400, 'Campo "endHour" deve ser inteiro entre 1 e 24.');
+    }
+    next.endHour = patch.endHour;
+  }
+  if (
+    next.startHour !== undefined &&
+    next.endHour !== undefined &&
+    Number(next.endHour) <= Number(next.startHour)
+  ) {
+    throw new ApiError(400, 'Campo "endHour" deve ser maior que "startHour".');
+  }
+
+  if (patch.pomodoroMinutes !== undefined) {
+    if (!Number.isInteger(patch.pomodoroMinutes) || patch.pomodoroMinutes < 1 || patch.pomodoroMinutes > 180) {
+      throw new ApiError(400, 'Campo "pomodoroMinutes" deve ser inteiro entre 1 e 180.');
+    }
+    next.pomodoroMinutes = patch.pomodoroMinutes;
+  }
+
+  if (patch.strategy !== undefined) {
+    if (patch.strategy !== 'extensivo' && patch.strategy !== 'intensivo') {
+      throw new ApiError(400, 'Campo "strategy" deve ser "extensivo" ou "intensivo".');
+    }
+    next.strategy = patch.strategy;
+  }
+
+  if (patch.weeklyActivitiesGoal !== undefined) {
+    if (typeof patch.weeklyActivitiesGoal !== 'number' || !Number.isFinite(patch.weeklyActivitiesGoal) || patch.weeklyActivitiesGoal < 0 || patch.weeklyActivitiesGoal > 10000) {
+      throw new ApiError(400, 'Campo "weeklyActivitiesGoal" deve ser um número entre 0 e 10000.');
+    }
+    next.weeklyActivitiesGoal = patch.weeklyActivitiesGoal;
+  }
+
+  if (patch.weeklyQuestionsGoal !== undefined) {
+    if (typeof patch.weeklyQuestionsGoal !== 'number' || !Number.isFinite(patch.weeklyQuestionsGoal) || patch.weeklyQuestionsGoal < 0 || patch.weeklyQuestionsGoal > 10000) {
+      throw new ApiError(400, 'Campo "weeklyQuestionsGoal" deve ser um número entre 0 e 10000.');
+    }
+    next.weeklyQuestionsGoal = patch.weeklyQuestionsGoal;
+  }
+
+  if (patch.studentName !== undefined) {
+    if (typeof patch.studentName !== 'string' || patch.studentName.length > 120) {
+      throw new ApiError(400, 'Campo "studentName" deve ser texto com no máximo 120 caracteres.');
+    }
+    next.studentName = patch.studentName;
+  }
+
+  if (patch.disciplineGoals !== undefined) {
+    if (!isPlainObject(patch.disciplineGoals)) {
+      throw new ApiError(400, 'Campo "disciplineGoals" deve ser um objeto.');
+    }
+    const nextGoals = isPlainObject(next.disciplineGoals) ? { ...next.disciplineGoals } : {};
+    for (const [discId, hours] of Object.entries(patch.disciplineGoals)) {
+      if (!VALID_DISCIPLINE_IDS.has(discId)) {
+        throw new ApiError(400, `Disciplina "${discId}" inválida em "disciplineGoals".`);
+      }
+      if (typeof hours !== 'number' || !Number.isFinite(hours) || hours < 0 || hours > 168) {
+        throw new ApiError(400, `Meta semanal inválida para "${discId}" (use 0 a 168).`);
+      }
+      nextGoals[discId] = hours;
+    }
+    next.disciplineGoals = nextGoals;
+  }
+
+  return next;
+}
+
+function recordProgressDeltaLocal(state, itemRef, delta) {
+  if (!delta) return;
+  const weekIso = getCurrentWeekStartIso();
+  if (!isPlainObject(state.history)) {
+    state.history = {};
+  }
+  if (!isPlainObject(state.history[weekIso])) {
+    state.history[weekIso] = { aprendendo: {}, praticando: {} };
+  }
+  const phase = itemRef.item.phase;
+  if (!isPlainObject(state.history[weekIso][phase])) {
+    state.history[weekIso][phase] = {};
+  }
+  const discId = itemRef.disc.id;
+  const current = Number(state.history[weekIso][phase][discId] || 0);
+  state.history[weekIso][phase][discId] = Math.max(0, current + delta);
+}
+
+function isAuthorizedRequest(req, apiToken) {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader !== 'string') return false;
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+  if (!match) return false;
+  return timingSafeEqualStr(match[1], apiToken);
+}
+
+function listenOnHost(server, port, host) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.removeListener('listening', onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      const addr = server.address();
+      resolve(typeof addr === 'object' && addr ? addr.port : port);
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+}
+
+export async function startLocalApi({
+  port = 8080,
+  dataDir,
+  store,
+  onMutated = () => {},
+  hostsOverride = null,
+} = {}) {
+  if (!dataDir || !store) {
+    throw new Error('dataDir e store são obrigatórios para iniciar a API local.');
+  }
+
+  const { token: apiToken, tokenFile } = ensureApiToken(dataDir);
+  const candidateHosts = getBindHosts(hostsOverride);
+
+  const requestHandler = async (req, res) => {
+    try {
+      let pathname;
+      try {
+        const hostHeader = typeof req.headers.host === 'string' && req.headers.host ? req.headers.host : '127.0.0.1';
+        const reqUrl = new URL(req.url || '/', `http://${hostHeader}`);
+        pathname = decodeURIComponent(reqUrl.pathname);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'URL inválida.' });
+        return;
+      }
+
+      if (pathname === '/health') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, app: 'cronograma-anpec', version: 2 });
+        return;
+      }
+
+      if (!isAuthorizedRequest(req, apiToken)) {
+        sendJson(res, 401, { ok: false, error: 'Não autorizado.' });
+        return;
+      }
+
+      if (pathname === '/pauta') {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        sendJson(res, 200, store.readState());
+        return;
+      }
+
+      if (pathname === '/questions') {
+        if (req.method === 'GET') {
+          const state = store.readState();
+          sendJson(res, 200, Array.isArray(state.questionLogs) ? state.questionLogs : []);
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const isArrayInput = Array.isArray(body);
+          const rawItems = isArrayInput ? body : [body];
+          if (rawItems.length === 0) {
+            throw new ApiError(400, 'Envie ao menos uma questão para cadastrar.');
+          }
+          const { result: created } = await store.mutateState((draft) => {
+            if (!Array.isArray(draft.questionLogs)) draft.questionLogs = [];
+            const existingIds = new Set(draft.questionLogs.map((q) => q.id));
+            const createdRecords = rawItems.map((item) => {
+              const id = generateUniqueId('qlog', existingIds);
+              return validateAndNormalizeQuestion(item, { id });
+            });
+            draft.questionLogs.push(...createdRecords);
+            return { result: isArrayInput ? createdRecords : createdRecords[0] };
+          });
+          onMutated();
+          sendJson(res, 201, created);
+          return;
+        }
+        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        return;
+      }
+
+      const questionMatch = /^\/questions\/([^/]+)$/.exec(pathname);
+      if (questionMatch) {
+        const targetId = questionMatch[1];
+        if (req.method === 'PATCH') {
+          const body = await readJsonBody(req);
+          if (!isPlainObject(body)) {
+            throw new ApiError(400, 'Corpo de atualização deve ser um objeto JSON.');
+          }
+          const allowed = ['date', 'disciplineId', 'moduleId', 'phase', 'questionRef', 'difficulty', 'elapsedSeconds', 'note'];
+          if (!allowed.some((k) => body[k] !== undefined)) {
+            throw new ApiError(400, 'Nenhum campo válido informado para atualização.');
+          }
+          const { result: updated } = await store.mutateState((draft) => {
+            const list = Array.isArray(draft.questionLogs) ? draft.questionLogs : [];
+            const idx = list.findIndex((q) => q.id === targetId);
+            if (idx === -1) {
+              throw new ApiError(404, `Questão "${targetId}" não encontrada.`);
+            }
+            const nextItem = validateAndNormalizeQuestion(body, { existing: list[idx] });
+            list[idx] = nextItem;
+            draft.questionLogs = list;
+            return { result: nextItem };
+          });
+          onMutated();
+          sendJson(res, 200, updated);
+          return;
+        }
+        if (req.method === 'DELETE') {
+          const { result: deleted } = await store.mutateState((draft) => {
+            const list = Array.isArray(draft.questionLogs) ? draft.questionLogs : [];
+            const idx = list.findIndex((q) => q.id === targetId);
+            if (idx === -1) {
+              throw new ApiError(404, `Questão "${targetId}" não encontrada.`);
+            }
+            const [removed] = list.splice(idx, 1);
+            draft.questionLogs = list;
+            return { result: removed };
+          });
+          onMutated();
+          sendJson(res, 200, { ok: true, deleted });
+          return;
+        }
+        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        return;
+      }
+
+      if (pathname === '/blocks') {
+        if (req.method === 'GET') {
+          const state = store.readState();
+          sendJson(res, 200, Array.isArray(state.blocks) ? state.blocks : []);
+          return;
+        }
+        if (req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const { result: created } = await store.mutateState((draft) => {
+            if (!Array.isArray(draft.blocks)) draft.blocks = [];
+            const existingIds = new Set(draft.blocks.map((b) => b.id));
+            const id = generateUniqueId('blk', existingIds);
+            const block = validateAndNormalizeBlock(body, { id });
+            draft.blocks.push(block);
+            return { result: block };
+          });
+          onMutated();
+          sendJson(res, 201, created);
+          return;
+        }
+        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        return;
+      }
+
+      const blockMatch = /^\/blocks\/([^/]+)$/.exec(pathname);
+      if (blockMatch) {
+        const targetId = blockMatch[1];
+        if (req.method === 'PATCH') {
+          const body = await readJsonBody(req);
+          if (!isPlainObject(body)) {
+            throw new ApiError(400, 'Corpo de atualização deve ser um objeto JSON.');
+          }
+          const allowed = ['kind', 'date', 'startSlot', 'endSlot', 'title', 'notes', 'actualMinutes', 'category', 'entries'];
+          if (!allowed.some((k) => body[k] !== undefined)) {
+            throw new ApiError(400, 'Nenhum campo válido informado para atualização.');
+          }
+          const { result: updated } = await store.mutateState((draft) => {
+            const list = Array.isArray(draft.blocks) ? draft.blocks : [];
+            const idx = list.findIndex((b) => b.id === targetId);
+            if (idx === -1) {
+              throw new ApiError(404, `Bloco "${targetId}" não encontrado.`);
+            }
+            const nextBlock = validateAndNormalizeBlock(body, { existing: list[idx] });
+            list[idx] = nextBlock;
+            draft.blocks = list;
+            return { result: nextBlock };
+          });
+          onMutated();
+          sendJson(res, 200, updated);
+          return;
+        }
+        if (req.method === 'DELETE') {
+          const { result: deleted } = await store.mutateState((draft) => {
+            const list = Array.isArray(draft.blocks) ? draft.blocks : [];
+            const idx = list.findIndex((b) => b.id === targetId);
+            if (idx === -1) {
+              throw new ApiError(404, `Bloco "${targetId}" não encontrado.`);
+            }
+            const [removed] = list.splice(idx, 1);
+            draft.blocks = list;
+            return { result: removed };
+          });
+          onMutated();
+          sendJson(res, 200, { ok: true, deleted });
+          return;
+        }
+        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        return;
+      }
+
+      if (pathname.startsWith('/progress/')) {
+        if (req.method !== 'PATCH') {
+          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const key = pathname.slice('/progress/'.length);
+        const itemRef = getItemRef(key);
+        if (!key || !itemRef) {
+          throw new ApiError(400, `Chave de progresso "${key}" não existe no currículo ANPEC.`);
+        }
+        const body = await readJsonBody(req);
+        if (!isPlainObject(body)) {
+          throw new ApiError(400, 'O corpo para /progress deve ser um objeto JSON.');
+        }
+        const allowed = ['doneCount', 'needsReview', 'included', 'note'];
+        if (!allowed.some((k) => body[k] !== undefined)) {
+          throw new ApiError(400, 'Informe ao menos um campo válido: doneCount, needsReview, included ou note.');
+        }
+        if (
+          body.doneCount !== undefined &&
+          (!Number.isInteger(body.doneCount) || body.doneCount < 0 || body.doneCount > itemRef.item.totalCount)
+        ) {
+          throw new ApiError(
+            400,
+            `Campo "doneCount" deve ser inteiro entre 0 e ${itemRef.item.totalCount} para "${key}".`,
+          );
+        }
+        if (body.needsReview !== undefined && typeof body.needsReview !== 'boolean') {
+          throw new ApiError(400, 'Campo "needsReview" deve ser booleano (true ou false).');
+        }
+        if (body.included !== undefined && typeof body.included !== 'boolean') {
+          throw new ApiError(400, 'Campo "included" deve ser booleano (true ou false).');
+        }
+        if (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > 500)) {
+          throw new ApiError(400, 'Campo "note" deve ser texto com no máximo 500 caracteres.');
+        }
+
+        const { result: updatedProgress } = await store.mutateState((draft) => {
+          if (!isPlainObject(draft.progress)) draft.progress = {};
+          const existing = isPlainObject(draft.progress[key]) ? draft.progress[key] : {};
+          const prevDone = Math.max(0, Math.min(itemRef.item.totalCount, Number(existing.doneCount || 0)));
+          const next = { ...existing };
+          if (body.doneCount !== undefined) next.doneCount = body.doneCount;
+          if (body.needsReview !== undefined) next.needsReview = body.needsReview;
+          if (body.included !== undefined) next.included = body.included;
+          if (body.note !== undefined) next.note = body.note;
+          draft.progress[key] = next;
+
+          if (body.doneCount !== undefined) {
+            const delta = body.doneCount - prevDone;
+            recordProgressDeltaLocal(draft, itemRef, delta);
+          }
+
+          return { result: { key, progress: next } };
+        });
+        onMutated();
+        sendJson(res, 200, updatedProgress);
+        return;
+      }
+
+      if (pathname === '/settings') {
+        if (req.method !== 'PATCH') {
+          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const { result: updatedSettings } = await store.mutateState((draft) => {
+          const nextSettings = validateAndMergeSettings(draft.settings, body);
+          draft.settings = nextSettings;
+          return { result: nextSettings };
+        });
+        onMutated();
+        sendJson(res, 200, updatedSettings);
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: 'Rota não encontrada.' });
+    } catch (err) {
+      if (err instanceof ApiError) {
+        sendJson(res, err.statusCode, { ok: false, error: err.message });
+        return;
+      }
+      if (err && err.statusCode === 400) {
+        sendJson(res, 400, { ok: false, error: err.message });
+        return;
+      }
+      console.error('[Pauta API] Erro ao processar requisição:', err?.message || err);
+      sendJson(res, 500, {
+        ok: false,
+        error: 'Falha ao persistir dados em disco.',
+        cause: err?.message || 'Erro interno desconhecido.',
+      });
+    }
+  };
+
+  const activeListeners = [];
+  const errors = [];
+  let activePort = port;
+
+  for (const host of candidateHosts) {
+    const server = http.createServer(requestHandler);
+    server.requestTimeout = 15000;
+    server.headersTimeout = 10000;
+    try {
+      const boundPort = await listenOnHost(server, port === 0 ? activePort : port, host);
+      if (port === 0 && activePort === 0) activePort = boundPort;
+      activeListeners.push({ host, port: boundPort, server });
+    } catch (err) {
+      const message = err?.message || String(err);
+      errors.push({ host, code: err?.code || 'LISTEN_ERROR', message });
+      console.error(`[Pauta API] Não foi possível escutar em ${host}:${port}: ${message}`);
+      try {
+        server.close();
+      } catch {
+        // ignore close cleanup errors
+      }
+    }
+  }
+
+  return {
+    port: activeListeners[0]?.port ?? port,
+    hosts: activeListeners.map((l) => l.host),
+    attemptedHosts: candidateHosts,
+    errors,
+    tokenFile,
+    isRunning: activeListeners.length > 0,
+    readToken: () => apiToken,
+    close: async () => {
+      await Promise.all(
+        activeListeners.map(
+          ({ server }) =>
+            new Promise((resolve) => {
+              server.close(() => resolve());
+            }),
+        ),
+      );
+      activeListeners.length = 0;
+    },
+  };
+}
