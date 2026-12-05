@@ -169,6 +169,7 @@ async function ensureServerRunning() {
 }
 
 async function showLocalApiStatusDialog() {
+  await localApiHandle?.syncHosts?.().catch(() => {});
   const userDataDir = app.getPath('userData');
   const tokenFile = localApiHandle?.tokenFile || path.join(userDataDir, 'api-token');
   const active = Boolean(localApiHandle?.isRunning);

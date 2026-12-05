@@ -545,19 +545,34 @@ function listenOnHost(server, port, host) {
   });
 }
 
+function closeServer(server) {
+  return new Promise((resolve) => {
+    try {
+      if (!server || !server.listening) {
+        server?.close?.(() => {});
+        resolve();
+        return;
+      }
+      server.close(() => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function startLocalApi({
   port = 8080,
   dataDir,
   store,
   onMutated = () => {},
   hostsOverride = null,
+  watchInterfaces = !Array.isArray(hostsOverride),
 } = {}) {
   if (!dataDir || !store) {
     throw new Error('dataDir e store são obrigatórios para iniciar a API local.');
   }
 
   const { token: apiToken, tokenFile } = ensureApiToken(dataDir);
-  const candidateHosts = getBindHosts(hostsOverride);
 
   const requestHandler = async (req, res) => {
     try {
@@ -836,48 +851,119 @@ export async function startLocalApi({
     }
   };
 
-  const activeListeners = [];
-  const errors = [];
+  const listenersByHost = new Map();
+  const errorsByHost = new Map();
   let activePort = port;
+  let closed = false;
+  let syncPromise = null;
+  let syncPending = false;
+  let syncTimer = null;
 
-  for (const host of candidateHosts) {
-    const server = http.createServer(requestHandler);
-    server.requestTimeout = 15000;
-    server.headersTimeout = 10000;
-    try {
-      const boundPort = await listenOnHost(server, port === 0 ? activePort : port, host);
-      if (port === 0 && activePort === 0) activePort = boundPort;
-      activeListeners.push({ host, port: boundPort, server });
-    } catch (err) {
-      const message = err?.message || String(err);
-      errors.push({ host, code: err?.code || 'LISTEN_ERROR', message });
-      console.error(`[Pauta API] Não foi possível escutar em ${host}:${port}: ${message}`);
-      try {
-        server.close();
-      } catch {
-        // ignore close cleanup errors
-      }
+  async function syncHosts() {
+    if (closed) return;
+    if (syncPromise) {
+      syncPending = true;
+      return syncPromise;
     }
+    syncPromise = (async () => {
+      do {
+        syncPending = false;
+        if (closed) break;
+        const desiredHosts = getBindHosts(hostsOverride);
+        const desiredSet = new Set(desiredHosts);
+
+        for (const [host, entry] of Array.from(listenersByHost.entries())) {
+          if (!desiredSet.has(host)) {
+            listenersByHost.delete(host);
+            errorsByHost.delete(host);
+            await closeServer(entry.server);
+          }
+        }
+
+        for (const host of Array.from(errorsByHost.keys())) {
+          if (!desiredSet.has(host)) {
+            errorsByHost.delete(host);
+          }
+        }
+
+        for (const host of desiredHosts) {
+          if (listenersByHost.has(host) || closed) continue;
+          const server = http.createServer(requestHandler);
+          server.requestTimeout = 15000;
+          server.headersTimeout = 10000;
+          const targetPort = port === 0 ? activePort : port;
+          try {
+            const boundPort = await listenOnHost(server, targetPort, host);
+            if (closed) {
+              await closeServer(server);
+              break;
+            }
+            if (port === 0 && activePort === 0) activePort = boundPort;
+            listenersByHost.set(host, { host, port: boundPort, server });
+            errorsByHost.delete(host);
+          } catch (err) {
+            const code = err?.code || 'LISTEN_ERROR';
+            const message = err?.message || String(err);
+            const prevErr = errorsByHost.get(host);
+            errorsByHost.set(host, { host, code, message });
+            if (!prevErr || prevErr.code !== code || prevErr.message !== message) {
+              console.error(`[Pauta API] Não foi possível escutar em ${host}:${targetPort}: ${message}`);
+            }
+            await closeServer(server);
+          }
+        }
+      } while (syncPending && !closed);
+    })().finally(() => {
+      syncPromise = null;
+    });
+    return syncPromise;
+  }
+
+  await syncHosts();
+
+  if (watchInterfaces) {
+    syncTimer = setInterval(() => {
+      syncHosts().catch(() => {});
+    }, 10000);
+    syncTimer.unref?.();
   }
 
   return {
-    port: activeListeners[0]?.port ?? port,
-    hosts: activeListeners.map((l) => l.host),
-    attemptedHosts: candidateHosts,
-    errors,
+    get port() {
+      const first = listenersByHost.values().next().value;
+      return first ? first.port : port;
+    },
+    get hosts() {
+      return Array.from(listenersByHost.keys());
+    },
+    get attemptedHosts() {
+      return getBindHosts(hostsOverride);
+    },
+    get errors() {
+      return Array.from(errorsByHost.values());
+    },
     tokenFile,
-    isRunning: activeListeners.length > 0,
+    get isRunning() {
+      return listenersByHost.size > 0;
+    },
+    syncHosts,
     readToken: () => apiToken,
     close: async () => {
-      await Promise.all(
-        activeListeners.map(
-          ({ server }) =>
-            new Promise((resolve) => {
-              server.close(() => resolve());
-            }),
-        ),
-      );
-      activeListeners.length = 0;
+      closed = true;
+      if (syncTimer) {
+        clearInterval(syncTimer);
+        syncTimer = null;
+      }
+      if (syncPromise) {
+        try {
+          await syncPromise;
+        } catch {
+          // ignore pending sync error on shutdown
+        }
+      }
+      const entries = Array.from(listenersByHost.values());
+      listenersByHost.clear();
+      await Promise.all(entries.map(({ server }) => closeServer(server)));
     },
   };
 }
