@@ -1,4 +1,12 @@
 import { formatMinutes, getDisciplineById } from './state.js';
+import {
+  computeElapsedSeconds,
+  createTimerChannel,
+  formatClock,
+  getTargetSeconds,
+  readTimerSnapshot,
+  writeTimerSnapshot,
+} from './timer-sync.js';
 
 export function createTimerController(deps) {
   const bar = document.getElementById('timer-bar');
@@ -7,6 +15,7 @@ export function createTimerController(deps) {
   const modeSub = document.getElementById('timer-mode-sub');
   const playPauseBtn = document.getElementById('timer-play-pause-btn');
   const logBtn = document.getElementById('timer-log-btn');
+  const widgetBtn = document.getElementById('timer-widget-btn');
   const closeBtn = document.getElementById('timer-close-btn');
   const topbarTrigger = document.getElementById('open-timer-btn');
   const topbarText = document.getElementById('topbar-timer-text');
@@ -15,34 +24,14 @@ export function createTimerController(deps) {
   const btnPomo25 = document.getElementById('timer-mode-pomo25');
   const btnPomo50 = document.getElementById('timer-mode-pomo50');
 
-  let mode = 'stopwatch'; // 'stopwatch' | 'pomo25' | 'pomo50'
-  let linkedBlockId = null;
-  let elapsedSeconds = 0;
-  let running = false;
-  let intervalId = null;
+  let state = readTimerSnapshot();
+  let tickIntervalId = null;
 
-  function getTargetSeconds() {
-    if (mode === 'pomo25') return 25 * 60;
-    if (mode === 'pomo50') return 50 * 60;
-    return 0;
-  }
-
-  function formatClock(totalSec) {
-    const s = Math.max(0, totalSec);
-    const hrs = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    const secs = s % 60;
-    if (hrs > 0) {
-      return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    }
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-
-  function resolveBlockLabel() {
-    if (!linkedBlockId) return 'Sessão livre de estudo';
-    const state = deps.getState();
-    const block = state.blocks.find((b) => b.id === linkedBlockId);
-    if (!block) return 'Sessão livre de estudo';
+  function resolveBlockLabel(blockId = state.linkedBlockId) {
+    if (!blockId) return 'Sessão livre de estudo';
+    const appState = deps.getState();
+    const block = appState?.blocks?.find((b) => b.id === blockId);
+    if (!block) return state.linkedBlockTitle || 'Sessão livre de estudo';
     if (block.title && block.title.trim()) return block.title.trim();
     if (block.entries && block.entries[0]) {
       const disc = getDisciplineById(block.entries[0].disciplineId);
@@ -51,98 +40,200 @@ export function createTimerController(deps) {
     return 'Bloco de estudo';
   }
 
+  function syncAndBroadcast(nextState) {
+    state = writeTimerSnapshot({
+      ...nextState,
+      linkedBlockTitle: resolveBlockLabel(nextState.linkedBlockId),
+    });
+    channel.post({ type: 'state', state });
+    syncTicker();
+    render();
+  }
+
+  function checkCompletion() {
+    const targetSec = getTargetSeconds(state.mode);
+    if (state.running && targetSec > 0) {
+      const elapsed = computeElapsedSeconds(state);
+      if (elapsed >= targetSec) {
+        syncAndBroadcast({
+          ...state,
+          accumulatedSeconds: targetSec,
+          startedAtMs: null,
+          running: false,
+          completedCycle: true,
+        });
+        deps.onNotify('Ciclo de foco concluído! Clique em "Concluir e registrar" para salvar os minutos.');
+      }
+    }
+  }
+
+  function syncTicker() {
+    if (state.running && !tickIntervalId) {
+      tickIntervalId = setInterval(() => {
+        checkCompletion();
+        render();
+      }, 250);
+    } else if (!state.running && tickIntervalId) {
+      clearInterval(tickIntervalId);
+      tickIntervalId = null;
+    }
+  }
+
   function render() {
-    const targetSec = getTargetSeconds();
-    const shownSec = targetSec > 0 ? Math.max(0, targetSec - elapsedSeconds) : elapsedSeconds;
+    const elapsed = computeElapsedSeconds(state);
+    const targetSec = getTargetSeconds(state.mode);
+    const shownSec = targetSec > 0 ? Math.max(0, targetSec - elapsed) : elapsed;
     const formatted = formatClock(shownSec);
 
     display.textContent = formatted;
-    targetLabel.textContent = resolveBlockLabel();
-    modeSub.textContent =
-      mode === 'stopwatch'
+    targetLabel.textContent = resolveBlockLabel(state.linkedBlockId);
+    modeSub.textContent = state.completedCycle
+      ? 'Ciclo concluído!'
+      : state.mode === 'stopwatch'
         ? 'Cronômetro contínuo'
-        : mode === 'pomo25'
+        : state.mode === 'pomo25'
           ? 'Pomodoro de 25 min'
           : 'Bloco profundo de 50 min';
 
-    playPauseBtn.textContent = running ? 'Pausar' : elapsedSeconds > 0 ? 'Continuar' : 'Iniciar';
-    topbarTrigger.classList.toggle('is-running', running);
-    topbarText.textContent = running || elapsedSeconds > 0 ? formatted : 'Cronômetro';
+    playPauseBtn.textContent = state.running ? 'Pausar' : elapsed > 0 ? 'Continuar' : 'Iniciar';
+    topbarTrigger.classList.toggle('is-running', state.running);
+    topbarText.textContent = state.running || elapsed > 0 ? formatted : 'Cronômetro';
 
-    btnStopwatch.classList.toggle('is-active', mode === 'stopwatch');
-    btnPomo25.classList.toggle('is-active', mode === 'pomo25');
-    btnPomo50.classList.toggle('is-active', mode === 'pomo50');
+    btnStopwatch.classList.toggle('is-active', state.mode === 'stopwatch');
+    btnPomo25.classList.toggle('is-active', state.mode === 'pomo25');
+    btnPomo50.classList.toggle('is-active', state.mode === 'pomo50');
 
-    document.title = running ? `${formatted} — Cronograma ANPEC` : 'Cronograma ANPEC — Planejamento de Estudos e Rotina';
+    document.title = state.running ? `${formatted} — Cronograma ANPEC` : 'Cronograma ANPEC — Planejamento de Estudos e Rotina';
   }
 
-  function stopInterval() {
-    if (intervalId) {
-      clearInterval(intervalId);
-      intervalId = null;
-    }
-    running = false;
-  }
-
-  function startInterval() {
-    if (running) return;
-    running = true;
-    intervalId = setInterval(() => {
-      elapsedSeconds += 1;
-      const targetSec = getTargetSeconds();
-      if (targetSec > 0 && elapsedSeconds >= targetSec) {
-        stopInterval();
-        deps.onNotify('Ciclo de foco concluído! Clique em "Concluir e registrar" para salvar os minutos.');
-      }
+  const channel = createTimerChannel((msg) => {
+    if (msg.type === 'state' && msg.state) {
+      state = msg.state;
+      syncTicker();
       render();
-    }, 1000);
-    render();
+    } else if (msg.type === 'log-minutes' && msg.blockId && Number.isFinite(msg.minutes)) {
+      deps.onLogMinutes(msg.blockId, msg.minutes);
+      deps.onNotify(`${formatMinutes(msg.minutes)} registrados no bloco.`);
+      if (msg.requestId) {
+        channel.post({ type: 'log-ack', requestId: msg.requestId });
+      }
+    }
+  });
+
+  function startTimer() {
+    if (state.running) return;
+    const targetSec = getTargetSeconds(state.mode);
+    const baseElapsed = state.completedCycle || (targetSec > 0 && state.accumulatedSeconds >= targetSec)
+      ? 0
+      : state.accumulatedSeconds;
+    syncAndBroadcast({
+      ...state,
+      accumulatedSeconds: baseElapsed,
+      startedAtMs: Date.now(),
+      running: true,
+      completedCycle: false,
+    });
+  }
+
+  function pauseTimer() {
+    if (!state.running) return;
+    const elapsed = computeElapsedSeconds(state);
+    syncAndBroadcast({
+      ...state,
+      accumulatedSeconds: elapsed,
+      startedAtMs: null,
+      running: false,
+      completedCycle: false,
+    });
   }
 
   function setMode(nextMode) {
-    stopInterval();
-    mode = nextMode;
-    elapsedSeconds = 0;
-    render();
+    syncAndBroadcast({
+      ...state,
+      mode: nextMode,
+      accumulatedSeconds: 0,
+      startedAtMs: null,
+      running: false,
+      completedCycle: false,
+    });
   }
 
   function openForBlock(blockId = null) {
-    linkedBlockId = blockId;
     bar.hidden = false;
-    render();
+    const nextTitle = resolveBlockLabel(blockId);
     if (blockId) {
-      startInterval();
+      syncAndBroadcast({
+        ...state,
+        linkedBlockId: blockId,
+        linkedBlockTitle: nextTitle,
+        accumulatedSeconds: 0,
+        startedAtMs: Date.now(),
+        running: true,
+        completedCycle: false,
+      });
+    } else {
+      syncAndBroadcast({
+        ...state,
+        linkedBlockId: null,
+        linkedBlockTitle: nextTitle,
+      });
     }
   }
 
+  function openFloatingWidget() {
+    syncAndBroadcast({
+      ...state,
+      linkedBlockTitle: resolveBlockLabel(state.linkedBlockId),
+    });
+    window.open(
+      '/timer-widget.html',
+      'anpec-timer-widget',
+      'width=316,height=176,resizable=no,menubar=no,toolbar=no,location=no,status=no',
+    );
+  }
+
   playPauseBtn.addEventListener('click', () => {
-    if (running) {
-      stopInterval();
-      render();
-    } else {
-      startInterval();
-    }
+    if (state.running) pauseTimer();
+    else startTimer();
   });
 
   logBtn.addEventListener('click', () => {
-    stopInterval();
-    const minsToAdd = Math.max(1, Math.round(elapsedSeconds / 60));
-    if (linkedBlockId && elapsedSeconds > 0) {
-      deps.onLogMinutes(linkedBlockId, minsToAdd);
-      deps.onNotify(`${formatMinutes(minsToAdd)} registrados no bloco.`);
-    } else if (elapsedSeconds > 0) {
-      deps.onNotify(`Sessão livre encerrada (${formatMinutes(minsToAdd)}).`);
+    const elapsed = computeElapsedSeconds(state);
+    const blockId = state.linkedBlockId;
+    syncAndBroadcast({
+      ...state,
+      accumulatedSeconds: 0,
+      startedAtMs: null,
+      running: false,
+      completedCycle: false,
+    });
+
+    if (elapsed > 0) {
+      const minsToAdd = Math.max(1, Math.round(elapsed / 60));
+      if (blockId) {
+        deps.onLogMinutes(blockId, minsToAdd);
+        deps.onNotify(`${formatMinutes(minsToAdd)} registrados no bloco.`);
+      } else {
+        deps.onNotify(`Sessão livre encerrada (${formatMinutes(minsToAdd)}).`);
+      }
     }
-    elapsedSeconds = 0;
-    render();
   });
 
+  if (widgetBtn) {
+    widgetBtn.addEventListener('click', openFloatingWidget);
+  }
+
   closeBtn.addEventListener('click', () => {
-    stopInterval();
-    elapsedSeconds = 0;
-    linkedBlockId = null;
+    syncAndBroadcast({
+      ...state,
+      linkedBlockId: null,
+      linkedBlockTitle: 'Sessão livre de estudo',
+      accumulatedSeconds: 0,
+      startedAtMs: null,
+      running: false,
+      completedCycle: false,
+    });
     bar.hidden = true;
-    render();
   });
 
   btnStopwatch.addEventListener('click', () => setMode('stopwatch'));
@@ -154,8 +245,12 @@ export function createTimerController(deps) {
     render();
   });
 
+  syncTicker();
+  checkCompletion();
+
   return {
     openForBlock,
+    openFloatingWidget,
     render,
   };
 }

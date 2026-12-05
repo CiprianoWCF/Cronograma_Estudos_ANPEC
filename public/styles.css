@@ -1436,7 +1436,7 @@ button {
   bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(840px, calc(100vw - 32px));
+  width: min(880px, calc(100vw - 32px));
   height: 62px;
   background: var(--ink-primary);
   color: #FFFFFF;

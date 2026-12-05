@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cronômetro ANPEC</title>
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/timer-widget.css" />
+</head>
+<body>
+  <div id="widget-shell" class="widget-shell">
+    <header class="widget-header">
+      <div class="widget-title-wrap">
+        <span id="widget-pulse" class="widget-pulse" aria-hidden="true"></span>
+        <span id="widget-target-label" class="widget-target-label" title="Sessão livre de estudo">Sessão livre de estudo</span>
+      </div>
+      <div class="widget-window-actions">
+        <button id="widget-open-main-btn" class="widget-icon-btn" type="button" title="Abrir janela principal do Cronograma ANPEC" aria-label="Abrir janela principal">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </button>
+        <button id="widget-close-btn" class="widget-icon-btn" type="button" title="Fechar widget" aria-label="Fechar widget">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="widget-main">
+      <div class="widget-clock-row">
+        <div id="widget-display" class="widget-display" aria-live="off">00:00</div>
+        <div class="widget-mode-switch" role="group" aria-label="Modo do cronômetro">
+          <button id="widget-mode-stopwatch" class="widget-mode-chip is-active" type="button">Livre</button>
+          <button id="widget-mode-pomo25" class="widget-mode-chip" type="button">25m</button>
+          <button id="widget-mode-pomo50" class="widget-mode-chip" type="button">50m</button>
+        </div>
+      </div>
+
+      <div id="widget-status-line" class="widget-status-line">Cronômetro contínuo</div>
+    </main>
+
+    <footer class="widget-footer">
+      <button id="widget-play-pause-btn" class="widget-primary-btn" type="button">Iniciar</button>
+      <button id="widget-log-btn" class="widget-ghost-btn" type="button">Registrar</button>
+      <button id="widget-reset-btn" class="widget-ghost-btn widget-reset-btn" type="button" title="Zerar cronômetro">Zerar</button>
+    </footer>
+  </div>
+
+  <script type="module" src="/js/timer-widget.js"></script>
+</body>
+</html>

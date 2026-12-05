@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell } from 'electron';
+import { app, BrowserWindow, Menu, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -12,6 +12,7 @@ app.setName('Cronograma ANPEC');
 
 const sessionToken = crypto.randomBytes(32).toString('hex');
 let mainWindow = null;
+let timerWidgetWindow = null;
 let serverHandle = null;
 let webRequestHookRegistered = false;
 
@@ -35,9 +36,11 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+    } else if (timerWidgetWindow && !timerWidgetWindow.isDestroyed()) {
+      timerWidgetWindow.focus();
     }
   });
 
@@ -46,9 +49,7 @@ if (!gotLock) {
     await createWindow();
 
     app.on('activate', async () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        await createWindow();
-      }
+      await focusOrCreateMainWindow();
     });
   });
 }
@@ -100,6 +101,16 @@ function buildAppMenu() {
     {
       label: 'Janela',
       submenu: [
+        {
+          label: 'Widget do Cronômetro',
+          accelerator: 'CmdOrCtrl+Shift+T',
+          click: () => {
+            openTimerWidgetWindow().catch((err) => {
+              console.error('[Pauta] Falha ao abrir widget:', err);
+            });
+          },
+        },
+        { type: 'separator' },
         { role: 'minimize', label: 'Minimizar' },
         { role: 'close', label: 'Fechar' },
       ],
@@ -109,7 +120,7 @@ function buildAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function createWindow() {
+async function ensureServerRunning() {
   if (!serverHandle) {
     const userDataDir = app.getPath('userData');
     migrateLegacyDataIfNeeded(userDataDir);
@@ -120,8 +131,138 @@ async function createWindow() {
       authToken: sessionToken,
     });
   }
+  return new URL(serverHandle.url).origin;
+}
 
-  const localOrigin = new URL(serverHandle.url).origin;
+function registerSessionTokenHook(targetSession, localOrigin) {
+  if (webRequestHookRegistered) return;
+  webRequestHookRegistered = true;
+  targetSession.webRequest.onBeforeSendHeaders(
+    { urls: [`${localOrigin}/*`] },
+    (details, callback) => {
+      try {
+        if (new URL(details.url).origin === localOrigin) {
+          callback({
+            requestHeaders: {
+              ...details.requestHeaders,
+              'X-Pauta-Token': sessionToken,
+            },
+          });
+          return;
+        }
+      } catch {
+        // ignore malformed URLs
+      }
+      callback({ requestHeaders: details.requestHeaders });
+    },
+  );
+}
+
+function attachOriginNavigationLock(contents, localOrigin) {
+  contents.on('will-navigate', (event, url) => {
+    try {
+      if (new URL(url).origin !== localOrigin) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+
+  contents.on('will-redirect', (event, url) => {
+    try {
+      if (new URL(url).origin !== localOrigin) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+}
+
+async function focusOrCreateMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    await createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+async function openTimerWidgetWindow() {
+  const localOrigin = await ensureServerRunning();
+
+  if (timerWidgetWindow && !timerWidgetWindow.isDestroyed()) {
+    if (timerWidgetWindow.isMinimized()) timerWidgetWindow.restore();
+    timerWidgetWindow.show();
+    timerWidgetWindow.focus();
+    return;
+  }
+
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const width = 316;
+  const height = 176;
+  const x = Math.round(workArea.x + workArea.width - width - 20);
+  const y = Math.round(workArea.y + 20);
+
+  timerWidgetWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    frame: false,
+    resizable: false,
+    minimizable: true,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    backgroundColor: '#111827',
+    title: 'Cronômetro ANPEC',
+    show: false,
+    icon: path.join(__dirname, '..', 'public', 'assets', 'app-icon.png'),
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  timerWidgetWindow.setAlwaysOnTop(true, 'floating');
+  if (process.platform === 'darwin') {
+    timerWidgetWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  registerSessionTokenHook(timerWidgetWindow.webContents.session, localOrigin);
+  attachOriginNavigationLock(timerWidgetWindow.webContents, localOrigin);
+
+  timerWidgetWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin === localOrigin && parsed.pathname === '/') {
+        focusOrCreateMainWindow().catch((err) => {
+          console.error('[Pauta] Falha ao restaurar janela principal:', err);
+        });
+      }
+    } catch {
+      // ignore invalid URLs
+    }
+    return { action: 'deny' };
+  });
+
+  timerWidgetWindow.once('ready-to-show', () => {
+    timerWidgetWindow?.show();
+  });
+
+  timerWidgetWindow.on('closed', () => {
+    timerWidgetWindow = null;
+  });
+
+  await timerWidgetWindow.loadURL(`${localOrigin}/timer-widget.html`);
+}
+
+async function createWindow() {
+  const localOrigin = await ensureServerRunning();
 
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -139,56 +280,22 @@ async function createWindow() {
     },
   });
 
-  if (!webRequestHookRegistered) {
-    webRequestHookRegistered = true;
-    mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
-      { urls: [`${localOrigin}/*`] },
-      (details, callback) => {
-        try {
-          if (new URL(details.url).origin === localOrigin) {
-            callback({
-              requestHeaders: {
-                ...details.requestHeaders,
-                'X-Pauta-Token': sessionToken,
-              },
-            });
-            return;
-          }
-        } catch {
-          // ignore malformed URLs
-        }
-        callback({ requestHeaders: details.requestHeaders });
-      },
-    );
-  }
+  registerSessionTokenHook(mainWindow.webContents.session, localOrigin);
+  attachOriginNavigationLock(mainWindow.webContents, localOrigin);
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
   });
 
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    try {
-      if (new URL(url).origin !== localOrigin) {
-        event.preventDefault();
-      }
-    } catch {
-      event.preventDefault();
-    }
-  });
-
-  mainWindow.webContents.on('will-redirect', (event, url) => {
-    try {
-      if (new URL(url).origin !== localOrigin) {
-        event.preventDefault();
-      }
-    } catch {
-      event.preventDefault();
-    }
-  });
-
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
+      if (parsed.origin === localOrigin && parsed.pathname === '/timer-widget.html') {
+        openTimerWidgetWindow().catch((err) => {
+          console.error('[Pauta] Falha ao abrir widget:', err);
+        });
+        return { action: 'deny' };
+      }
       if (
         (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
         parsed.origin !== localOrigin

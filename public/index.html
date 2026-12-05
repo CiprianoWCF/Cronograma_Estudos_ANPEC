@@ -16,7 +16,7 @@
     <!-- Top Bar -->
     <header class="topbar">
       <div class="topbar-left">
-        <button id="toggle-sidebar-btn" class="icon-btn" type="button" aria-label="Alternar painel lateral" title="Alternar painel lateral">
+        <button id="toggle-sidebar-btn" class="icon-btn" type="button" aria-label="Alternar painel lateral" title="Alternar painel lateral" aria-expanded="false">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <line x1="3" y1="6" x2="21" y2="6" />
             <line x1="3" y1="12" x2="21" y2="12" />
@@ -79,7 +79,7 @@
 
     <!-- Main Layout -->
     <div class="workspace">
-      <aside id="sidebar" class="sidebar" aria-label="Resumo e disciplinas">
+      <aside id="sidebar" class="sidebar is-collapsed" aria-label="Resumo e disciplinas">
         <section class="sidebar-section">
           <div class="sidebar-header">
             <h2 class="sidebar-title">Equilíbrio da semana</h2>
@@ -188,6 +188,12 @@
       <div class="timer-bar-right">
         <button id="timer-play-pause-btn" class="primary-btn" type="button">Iniciar</button>
         <button id="timer-log-btn" class="ghost-btn" type="button">Concluir e registrar</button>
+        <button id="timer-widget-btn" class="icon-btn" type="button" aria-label="Abrir widget flutuante" title="Widget flutuante (sempre no topo)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <rect x="12" y="12" width="7" height="6" rx="1" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
         <button id="timer-close-btn" class="icon-btn" type="button" aria-label="Fechar cronômetro" title="Fechar cronômetro">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <line x1="18" y1="6" x2="6" y2="18" />

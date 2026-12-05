@@ -311,7 +311,8 @@ function setActiveView(viewName) {
 
 // Navigation & Controls
 toggleSidebarBtn.addEventListener('click', () => {
-  sidebarEl.classList.toggle('is-collapsed');
+  const collapsed = sidebarEl.classList.toggle('is-collapsed');
+  toggleSidebarBtn.setAttribute('aria-expanded', String(!collapsed));
 });
 
 for (const tab of viewTabs) {
@@ -548,9 +549,6 @@ document.addEventListener('keydown', (e) => {
 
 // Boot
 async function init() {
-  if (window.innerWidth <= 1040) {
-    sidebarEl.classList.add('is-collapsed');
-  }
   try {
     appState = await loadState();
     renderAll();
