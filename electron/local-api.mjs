@@ -145,6 +145,20 @@ function isTailscaleIpv4(ip) {
   return nums[0] === 100 && nums[1] >= 64 && nums[1] <= 127;
 }
 
+function isTailscaleIpv6(ip) {
+  if (typeof ip !== 'string') return false;
+  const normalized = ip.toLowerCase().split('%')[0];
+  return normalized.startsWith('fd7a:115c:a1e0:');
+}
+
+function formatHostPort(host, port) {
+  const cleanHost = String(host || 'unknown');
+  if (cleanHost.includes(':') && !cleanHost.startsWith('[')) {
+    return `[${cleanHost}]:${port}`;
+  }
+  return `${cleanHost}:${port}`;
+}
+
 export function getBindHosts(hostsOverride = null) {
   const seen = new Set();
   const addHost = (host) => {
@@ -168,6 +182,8 @@ export function getBindHosts(hostsOverride = null) {
       if (!entry || entry.internal) continue;
       if ((entry.family === 'IPv4' || entry.family === 4) && isTailscaleIpv4(entry.address)) {
         addHost(entry.address);
+      } else if ((entry.family === 'IPv6' || entry.family === 6) && isTailscaleIpv6(entry.address)) {
+        addHost(entry.address.split('%')[0]);
       }
     }
   }
@@ -589,7 +605,11 @@ function listenOnHost(server, port, host) {
     };
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(port, host);
+    if (host.includes(':')) {
+      server.listen({ port, host, ipv6Only: true });
+    } else {
+      server.listen(port, host);
+    }
   });
 }
 
@@ -628,20 +648,21 @@ export async function startLocalApi({
     const remotePort = req.socket?.remotePort ?? '-';
     const localIp = req.socket?.localAddress || 'unknown';
     const localPort = req.socket?.localPort ?? port;
+    const reqHostHeader = typeof req.headers.host === 'string' ? req.headers.host.slice(0, 120) : '-';
+    const reqUaHeader = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 120) : '-';
     let loggedPath = String(req.url || '/').split('?')[0];
 
     const reply = (statusCode, body) => {
       const json = writeJsonResponse(res, statusCode, body);
       appendAccessLog(
-        `HTTP from=${remoteIp}:${remotePort} to=${localIp}:${localPort} method=${req.method || '?'} path=${loggedPath} status=${statusCode} response=${summarizeResponse(body, json)}`,
+        `HTTP from=${formatHostPort(remoteIp, remotePort)} to=${formatHostPort(localIp, localPort)} method=${req.method || '?'} path=${loggedPath} host=${reqHostHeader} ua=${JSON.stringify(reqUaHeader)} status=${statusCode} response=${summarizeResponse(body, json)}`,
       );
     };
 
     try {
       let pathname;
       try {
-        const hostHeader = typeof req.headers.host === 'string' && req.headers.host ? req.headers.host : '127.0.0.1';
-        const reqUrl = new URL(req.url || '/', `http://${hostHeader}`);
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
         pathname = decodeURIComponent(reqUrl.pathname);
         loggedPath = pathname;
       } catch {
@@ -956,15 +977,15 @@ export async function startLocalApi({
           server.headersTimeout = 10000;
           const targetPort = port === 0 ? activePort : port;
           server.on('connection', (socket) => {
-            const remote = `${socket.remoteAddress || 'unknown'}:${socket.remotePort ?? '-'}`;
+            const remote = formatHostPort(socket.remoteAddress || 'unknown', socket.remotePort ?? '-');
             const localPort = socket.localPort ?? server.address()?.port ?? targetPort;
-            appendAccessLog(`TCP_CONNECT from=${remote} to=${host}:${localPort}`);
+            appendAccessLog(`TCP_CONNECT from=${remote} to=${formatHostPort(host, localPort)}`);
           });
           server.on('clientError', (err, socket) => {
-            const remote = `${socket.remoteAddress || 'unknown'}:${socket.remotePort ?? '-'}`;
+            const remote = formatHostPort(socket.remoteAddress || 'unknown', socket.remotePort ?? '-');
             const localPort = socket.localPort ?? server.address()?.port ?? targetPort;
             appendAccessLog(
-              `CLIENT_ERROR from=${remote} to=${host}:${localPort} code=${err?.code || 'ERR'} msg=${err?.message || 'bad request'}`,
+              `CLIENT_ERROR from=${remote} to=${formatHostPort(host, localPort)} code=${err?.code || 'ERR'} msg=${err?.message || 'bad request'}`,
             );
             if (socket.writable && !socket.destroyed) {
               socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');

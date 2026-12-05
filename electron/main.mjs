@@ -175,7 +175,9 @@ async function showLocalApiStatusDialog() {
   const logFile = localApiHandle?.logFile || path.join(userDataDir, 'api-access.log');
   const active = Boolean(localApiHandle?.isRunning);
   const endpoints = active
-    ? localApiHandle.hosts.map((host) => `• http://${host}:${localApiHandle.port}`).join('\n')
+    ? localApiHandle.hosts
+        .map((host) => `• http://${host.includes(':') ? `[${host}]` : host}:${localApiHandle.port}`)
+        .join('\n')
     : '• Nenhum endereço ativo';
   const errorLines =
     localApiHandle?.errors?.length > 0
