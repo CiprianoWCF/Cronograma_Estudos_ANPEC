@@ -447,6 +447,122 @@ export function layoutDayBlocks(blocks) {
   return laidOut;
 }
 
+export function computeQuestionDifficultyMetrics(state) {
+  const logs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+  let facil = 0;
+  let media = 0;
+  let dificil = 0;
+  let totalSeconds = 0;
+
+  const discMap = new Map();
+  for (const disc of ANPEC_DISCIPLINES) {
+    discMap.set(disc.id, {
+      disc,
+      color: getSwatch(disc.colorKey).color,
+      total: 0,
+      facil: 0,
+      media: 0,
+      dificil: 0,
+      facilPct: 0,
+      mediaPct: 0,
+      dificilPct: 0,
+      difficultyIndex: 0,
+    });
+  }
+
+  const modMap = new Map();
+  for (const entry of logs) {
+    if (!entry || typeof entry !== 'object') continue;
+    const disc = getDisciplineById(entry.disciplineId);
+    if (!disc) continue;
+    const mod = getModuleById(disc.id, entry.moduleId) || disc.modules[0];
+    if (!mod) continue;
+
+    const diff = entry.difficulty;
+    if (diff !== 'facil' && diff !== 'media' && diff !== 'dificil') continue;
+
+    if (diff === 'facil') facil += 1;
+    else if (diff === 'media') media += 1;
+    else dificil += 1;
+
+    const secs = Number.isFinite(Number(entry.elapsedSeconds)) ? Math.max(0, Number(entry.elapsedSeconds)) : 0;
+    totalSeconds += secs;
+
+    const dBucket = discMap.get(disc.id);
+    dBucket.total += 1;
+    dBucket[diff] += 1;
+
+    const mKey = `${disc.id}:${mod.id}`;
+    let mBucket = modMap.get(mKey);
+    if (!mBucket) {
+      mBucket = {
+        disc,
+        mod,
+        color: getSwatch(disc.colorKey).color,
+        total: 0,
+        facil: 0,
+        media: 0,
+        dificil: 0,
+        aprendendoCount: 0,
+        praticandoCount: 0,
+        hardRefs: [],
+      };
+      modMap.set(mKey, mBucket);
+    }
+    mBucket.total += 1;
+    mBucket[diff] += 1;
+    if (entry.phase === 'aprendendo') mBucket.aprendendoCount += 1;
+    else mBucket.praticandoCount += 1;
+    if (diff === 'dificil' && entry.questionRef) {
+      mBucket.hardRefs.push(entry.questionRef);
+    }
+  }
+
+  const total = facil + media + dificil;
+  const facilPct = total > 0 ? Math.round((facil / total) * 100) : 0;
+  const mediaPct = total > 0 ? Math.round((media / total) * 100) : 0;
+  const dificilPct = total > 0 ? Math.max(0, 100 - facilPct - mediaPct) : 0;
+
+  const byDiscipline = Array.from(discMap.values()).map((d) => {
+    if (d.total > 0) {
+      d.facilPct = Math.round((d.facil / d.total) * 100);
+      d.mediaPct = Math.round((d.media / d.total) * 100);
+      d.dificilPct = Math.max(0, 100 - d.facilPct - d.mediaPct);
+      d.difficultyIndex = (d.dificil * 3 + d.media * 1.5) / d.total;
+    }
+    return d;
+  });
+
+  const hardestModules = Array.from(modMap.values())
+    .map((m) => {
+      const fPct = Math.round((m.facil / m.total) * 100);
+      const mPct = Math.round((m.media / m.total) * 100);
+      const dPct = Math.max(0, 100 - fPct - mPct);
+      return {
+        ...m,
+        facilPct: fPct,
+        mediaPct: mPct,
+        dificilPct: dPct,
+        difficultyScore: (m.dificil * 3 + m.media * 1.5) / m.total,
+        hardRefs: m.hardRefs.slice(-6).reverse(),
+      };
+    })
+    .sort((a, b) => b.difficultyScore - a.difficultyScore || b.dificil - a.dificil || b.total - a.total);
+
+  return {
+    total,
+    facil,
+    media,
+    dificil,
+    facilPct,
+    mediaPct,
+    dificilPct,
+    totalSeconds,
+    byDiscipline,
+    hardestModules,
+  };
+}
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')

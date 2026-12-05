@@ -34,6 +34,7 @@
         <nav class="view-switcher" aria-label="Alternar visualização">
           <button class="view-tab is-active" data-view="grid" type="button">Grade semanal</button>
           <button class="view-tab" data-view="disciplines" type="button">Conteúdo ANPEC</button>
+          <button class="view-tab" data-view="questions" type="button">Questões</button>
           <button class="view-tab" data-view="analytics" type="button">Painel ANPEC</button>
         </nav>
       </div>
@@ -144,6 +145,19 @@
               <div id="content-strategy-badge" class="pill-badge">Estratégia: Extensivo (Sem EB+)</div>
             </div>
             <div id="disciplines-board" class="anpec-content-root"></div>
+          </div>
+        </section>
+
+        <!-- View 2b: Dedicated Questions Tracker -->
+        <section id="view-questions" class="view-pane" aria-label="Resolução de Questões" hidden>
+          <div class="pane-scroll">
+            <div class="pane-header">
+              <div>
+                <h1 class="pane-title">Resolução de questões ANPEC</h1>
+                <p class="pane-subtitle">Registre questões por disciplina e módulo, integre ao widget do cronômetro (Shift + T) e acompanhe dificuldades no Painel.</p>
+              </div>
+            </div>
+            <div id="questions-content" class="questions-content"></div>
           </div>
         </section>
 

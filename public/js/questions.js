@@ -1,0 +1,382 @@
+import {
+  ANPEC_DISCIPLINES,
+  createId,
+  escapeHtml,
+  getDisciplineById,
+  getModuleById,
+  getSwatch,
+  toISODate,
+} from './state.js';
+import { formatClock, parseQuestionRefs } from './timer-sync.js';
+
+const DIFFICULTY_META = {
+  facil: { label: 'Fácil', cls: 'is-facil' },
+  media: { label: 'Média', cls: 'is-media' },
+  dificil: { label: 'Difícil', cls: 'is-dificil' },
+};
+
+export function createQuestionsController(deps) {
+  let formState = {
+    disciplineId: ANPEC_DISCIPLINES[0].id,
+    moduleId: ANPEC_DISCIPLINES[0].modules[0].id,
+    phase: 'praticando',
+    questionText: '',
+    difficulty: 'media',
+    note: '',
+  };
+
+  let filters = {
+    disciplineId: 'all',
+    phase: 'all',
+    difficulty: 'all',
+    search: '',
+  };
+
+  function getSelectedDiscipline() {
+    return getDisciplineById(formState.disciplineId) || ANPEC_DISCIPLINES[0];
+  }
+
+  function formatDisplayDate(isoDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate || '')) return '';
+    const [y, m, d] = isoDate.split('-');
+    return `${d}/${m}/${y}`;
+  }
+
+  function render() {
+    const container = document.getElementById('questions-content');
+    if (!container) return;
+
+    const appState = deps.getState();
+    const allLogs = Array.isArray(appState?.questionLogs) ? appState.questionLogs : [];
+
+    const selectedDisc = getSelectedDiscipline();
+    if (!selectedDisc.modules.some((m) => m.id === formState.moduleId)) {
+      formState.moduleId = selectedDisc.modules[0].id;
+    }
+
+    const totalCount = allLogs.length;
+    const facilCount = allLogs.filter((q) => q.difficulty === 'facil').length;
+    const mediaCount = allLogs.filter((q) => q.difficulty === 'media').length;
+    const dificilCount = allLogs.filter((q) => q.difficulty === 'dificil').length;
+
+    const searchLower = filters.search.trim().toLowerCase();
+    const filteredLogs = [...allLogs]
+      .reverse()
+      .filter((entry) => {
+        if (filters.disciplineId !== 'all' && entry.disciplineId !== filters.disciplineId) return false;
+        if (filters.phase !== 'all' && entry.phase !== filters.phase) return false;
+        if (filters.difficulty !== 'all' && entry.difficulty !== filters.difficulty) return false;
+        if (searchLower) {
+          const disc = getDisciplineById(entry.disciplineId);
+          const mod = getModuleById(entry.disciplineId, entry.moduleId);
+          const hay = `${entry.questionRef || ''} ${entry.note || ''} ${disc?.name || ''} ${mod?.name || ''}`.toLowerCase();
+          if (!hay.includes(searchLower)) return false;
+        }
+        return true;
+      });
+
+    const discOptionsHtml = ANPEC_DISCIPLINES.map(
+      (d) => `<option value="${d.id}" ${d.id === selectedDisc.id ? 'selected' : ''}>${escapeHtml(d.name)}</option>`,
+    ).join('');
+
+    const modOptionsHtml = selectedDisc.modules
+      .map((m) => `<option value="${m.id}" ${m.id === formState.moduleId ? 'selected' : ''}>${escapeHtml(m.name)}</option>`)
+      .join('');
+
+    const filterDiscOptionsHtml = [
+      `<option value="all" ${filters.disciplineId === 'all' ? 'selected' : ''}>Todas as disciplinas</option>`,
+      ...ANPEC_DISCIPLINES.map(
+        (d) => `<option value="${d.id}" ${filters.disciplineId === d.id ? 'selected' : ''}>${escapeHtml(d.name)}</option>`,
+      ),
+    ].join('');
+
+    const rowsHtml =
+      filteredLogs.length === 0
+        ? `<div class="empty-state">${
+            totalCount === 0
+              ? 'Nenhuma questão registrada ainda. Adicione acima ou use o Widget do Cronômetro (<strong>Shift + T</strong>) durante o estudo.'
+              : 'Nenhuma questão corresponde aos filtros selecionados.'
+          }</div>`
+        : filteredLogs
+            .map((entry) => {
+              const disc = getDisciplineById(entry.disciplineId) || ANPEC_DISCIPLINES[0];
+              const mod = getModuleById(disc.id, entry.moduleId);
+              const sw = getSwatch(disc.colorKey);
+              const phaseLabel = entry.phase === 'aprendendo' ? 'Aprendendo' : 'Praticando';
+              const secs = Number(entry.elapsedSeconds || 0);
+              const timeText = secs > 0 ? formatClock(secs) : '';
+              return `
+                <div class="question-log-row" data-qlog-id="${escapeHtml(entry.id)}">
+                  <div class="question-log-main">
+                    <div class="question-log-top">
+                      <span class="disc-swatch" style="background:${sw.color}"></span>
+                      <span class="question-ref-badge">${escapeHtml(entry.questionRef)}</span>
+                      <span class="question-phase-tag">${phaseLabel}</span>
+                      <span class="question-mod-text">${escapeHtml(disc.shortName)} · ${escapeHtml(mod?.name || entry.moduleId)}</span>
+                    </div>
+                    ${
+                      entry.note
+                        ? `<div class="question-log-note">${escapeHtml(entry.note)}</div>`
+                        : ''
+                    }
+                  </div>
+                  <div class="question-log-meta">
+                    <div class="diff-inline-group" role="group" aria-label="Alterar dificuldade">
+                      ${['facil', 'media', 'dificil']
+                        .map(
+                          (key) => `
+                            <button
+                              type="button"
+                              class="diff-pill ${DIFFICULTY_META[key].cls} ${entry.difficulty === key ? 'is-active' : ''}"
+                              data-qlog-diff="${key}"
+                            >${DIFFICULTY_META[key].label}</button>
+                          `,
+                        )
+                        .join('')}
+                    </div>
+                    ${timeText ? `<span class="question-time-chip tabular" title="Tempo registrado">${timeText}</span>` : ''}
+                    <span class="question-date-text tabular-muted">${formatDisplayDate(entry.date)}</span>
+                    <button type="button" class="icon-btn question-delete-btn" data-qlog-delete="1" title="Remover registro" aria-label="Remover registro">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+    container.innerHTML = `
+      <section class="analytics-panel question-form-card">
+        <div class="question-form-head">
+          <div>
+            <h2>Registrar resolução de questões</h2>
+            <p class="chart-sub">Informe a disciplina, o módulo, a fase e um ou mais códigos separados por vírgula (ex: ANPEC 2023/Q05, ANPEC 2024/Q12).</p>
+          </div>
+          <span class="shortcut-badge" title="Atalho para pausar o cronômetro e classificar questões">Atalho: Shift + T</span>
+        </div>
+
+        <form id="question-entry-form" class="question-entry-form">
+          <div class="question-form-grid">
+            <label class="field-label">
+              <span>Disciplina</span>
+              <select id="qform-disc" class="select-input">${discOptionsHtml}</select>
+            </label>
+
+            <label class="field-label">
+              <span>Módulo</span>
+              <select id="qform-mod" class="select-input">${modOptionsHtml}</select>
+            </label>
+
+            <div class="field-label">
+              <span>Momento de estudo</span>
+              <div class="segmented-control" role="group" aria-label="Fase de estudo">
+                <button type="button" class="seg-btn ${formState.phase === 'aprendendo' ? 'is-active' : ''}" data-qphase="aprendendo">Aprendendo</button>
+                <button type="button" class="seg-btn ${formState.phase === 'praticando' ? 'is-active' : ''}" data-qphase="praticando">Praticando</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="question-form-grid question-form-grid-bottom">
+            <label class="field-label">
+              <span>Questão(ões)</span>
+              <input id="qform-refs" type="text" class="text-input" maxlength="240" value="${escapeHtml(formState.questionText)}" placeholder="Ex: ANPEC 2023/Q05, ANPEC 2023/Q06" />
+            </label>
+
+            <div class="field-label">
+              <span>Dificuldade percebida</span>
+              <div class="segmented-control" role="group" aria-label="Dificuldade">
+                <button type="button" class="seg-btn diff-opt is-facil ${formState.difficulty === 'facil' ? 'is-active' : ''}" data-qdiff="facil">Fácil</button>
+                <button type="button" class="seg-btn diff-opt is-media ${formState.difficulty === 'media' ? 'is-active' : ''}" data-qdiff="media">Média</button>
+                <button type="button" class="seg-btn diff-opt is-dificil ${formState.difficulty === 'dificil' ? 'is-active' : ''}" data-qdiff="dificil">Difícil</button>
+              </div>
+            </div>
+
+            <label class="field-label">
+              <span>Observação rápida (opcional)</span>
+              <input id="qform-note" type="text" class="text-input" maxlength="200" value="${escapeHtml(formState.note)}" placeholder="Ex: Errei mudança de variáveis / revisar teorema" />
+            </label>
+          </div>
+
+          <div class="question-form-actions">
+            <button type="submit" class="primary-btn">Registrar questão(ões)</button>
+            <button id="qform-launch-widget-btn" type="button" class="ghost-btn">Iniciar no Widget Flutuante</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="kpi-grid questions-kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Questões registradas</div>
+          <div class="kpi-value">${totalCount}</div>
+          <div class="kpi-sub">Total acumulado no histórico</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Fáceis</div>
+          <div class="kpi-value is-diff-facil">${facilCount}</div>
+          <div class="kpi-sub">${totalCount > 0 ? Math.round((facilCount / totalCount) * 100) : 0}% do total</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Médias</div>
+          <div class="kpi-value is-diff-media">${mediaCount}</div>
+          <div class="kpi-sub">${totalCount > 0 ? Math.round((mediaCount / totalCount) * 100) : 0}% do total</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Difíceis</div>
+          <div class="kpi-value is-diff-dificil">${dificilCount}</div>
+          <div class="kpi-sub">${totalCount > 0 ? Math.round((dificilCount / totalCount) * 100) : 0}% do total</div>
+        </div>
+      </div>
+
+      <section class="analytics-panel">
+        <div class="questions-list-head">
+          <h2>Histórico de questões resolvidas (${filteredLogs.length})</h2>
+          <div class="questions-filter-bar">
+            <input id="qfilter-search" type="search" class="text-input compact-input" value="${escapeHtml(filters.search)}" placeholder="Buscar ANPEC XXXX/QXX ou módulo..." />
+            <select id="qfilter-disc" class="select-input compact-select">${filterDiscOptionsHtml}</select>
+            <select id="qfilter-phase" class="select-input compact-select">
+              <option value="all" ${filters.phase === 'all' ? 'selected' : ''}>Todas as fases</option>
+              <option value="aprendendo" ${filters.phase === 'aprendendo' ? 'selected' : ''}>Aprendendo</option>
+              <option value="praticando" ${filters.phase === 'praticando' ? 'selected' : ''}>Praticando</option>
+            </select>
+            <select id="qfilter-diff" class="select-input compact-select">
+              <option value="all" ${filters.difficulty === 'all' ? 'selected' : ''}>Todas dificuldades</option>
+              <option value="dificil" ${filters.difficulty === 'dificil' ? 'selected' : ''}>Difícil</option>
+              <option value="media" ${filters.difficulty === 'media' ? 'selected' : ''}>Média</option>
+              <option value="facil" ${filters.difficulty === 'facil' ? 'selected' : ''}>Fácil</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="questions-log-list" class="questions-log-list">${rowsHtml}</div>
+      </section>
+    `;
+
+    const discSel = document.getElementById('qform-disc');
+    const modSel = document.getElementById('qform-mod');
+    const refsInput = document.getElementById('qform-refs');
+    const noteInput = document.getElementById('qform-note');
+
+    discSel.addEventListener('change', () => {
+      formState.disciplineId = discSel.value;
+      const nextDisc = getSelectedDiscipline();
+      formState.moduleId = nextDisc.modules[0].id;
+      render();
+    });
+
+    modSel.addEventListener('change', () => {
+      formState.moduleId = modSel.value;
+    });
+
+    refsInput.addEventListener('input', () => {
+      formState.questionText = refsInput.value;
+    });
+
+    noteInput.addEventListener('input', () => {
+      formState.note = noteInput.value;
+    });
+
+    container.querySelectorAll('[data-qphase]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        formState.phase = btn.dataset.qphase;
+        render();
+      });
+    });
+
+    container.querySelectorAll('[data-qdiff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        formState.difficulty = btn.dataset.qdiff;
+        render();
+      });
+    });
+
+    document.getElementById('question-entry-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const refs = parseQuestionRefs(refsInput.value);
+      if (refs.length === 0) {
+        deps.onNotify('Informe pelo menos uma questão (ex: ANPEC 2023/Q05).');
+        refsInput.focus();
+        return;
+      }
+      const todayIso = toISODate(new Date());
+      const noteText = noteInput.value.trim().slice(0, 500);
+      const entries = refs.map((ref) => ({
+        id: createId('qlog'),
+        date: todayIso,
+        disciplineId: formState.disciplineId,
+        moduleId: formState.moduleId,
+        phase: formState.phase,
+        questionRef: ref,
+        difficulty: formState.difficulty,
+        elapsedSeconds: 0,
+        ...(noteText ? { note: noteText } : {}),
+      }));
+
+      deps.onAddQuestionLogs(entries);
+      formState.questionText = '';
+      formState.note = '';
+      render();
+    });
+
+    document.getElementById('qform-launch-widget-btn').addEventListener('click', () => {
+      const refs = parseQuestionRefs(refsInput.value);
+      deps.onLaunchWidgetSession({
+        disciplineId: formState.disciplineId,
+        moduleId: formState.moduleId,
+        phase: formState.phase,
+        questionRefs: refs,
+      });
+      formState.questionText = '';
+      render();
+    });
+
+    const searchInput = document.getElementById('qfilter-search');
+    searchInput.addEventListener('input', () => {
+      filters.search = searchInput.value;
+      const selStart = searchInput.selectionStart;
+      render();
+      const restored = document.getElementById('qfilter-search');
+      if (restored) {
+        restored.focus();
+        restored.setSelectionRange(selStart, selStart);
+      }
+    });
+
+    document.getElementById('qfilter-disc').addEventListener('change', (e) => {
+      filters.disciplineId = e.target.value;
+      render();
+    });
+
+    document.getElementById('qfilter-phase').addEventListener('change', (e) => {
+      filters.phase = e.target.value;
+      render();
+    });
+
+    document.getElementById('qfilter-diff').addEventListener('change', (e) => {
+      filters.difficulty = e.target.value;
+      render();
+    });
+
+    document.getElementById('questions-log-list').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-qlog-id]');
+      if (!row) return;
+      const id = row.dataset.qlogId;
+
+      const diffBtn = e.target.closest('[data-qlog-diff]');
+      if (diffBtn) {
+        deps.onUpdateQuestionDifficulty(id, diffBtn.dataset.qlogDiff);
+        render();
+        return;
+      }
+
+      if (e.target.closest('[data-qlog-delete]')) {
+        deps.onDeleteQuestionLog(id);
+        render();
+      }
+    });
+  }
+
+  return { render };
+}

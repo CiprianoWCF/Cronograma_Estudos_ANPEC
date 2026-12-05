@@ -79,9 +79,33 @@ export function exportBackup(state) {
 
 const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_DISCIPLINES = new Set(['mat', 'est', 'micro', 'macro']);
+const VALID_PHASES = new Set(['aprendendo', 'praticando']);
+const VALID_DIFFICULTIES = new Set(['facil', 'media', 'dificil']);
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidQuestionLog(entry) {
+  if (!isPlainObject(entry)) return false;
+  if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) return false;
+  if (typeof entry.date !== 'string' || !ISO_DATE_RE.test(entry.date)) return false;
+  if (!VALID_DISCIPLINES.has(entry.disciplineId)) return false;
+  if (typeof entry.moduleId !== 'string' || entry.moduleId.length === 0 || entry.moduleId.length > 64) return false;
+  if (!VALID_PHASES.has(entry.phase)) return false;
+  if (typeof entry.questionRef !== 'string' || entry.questionRef.trim().length === 0 || entry.questionRef.length > 80) return false;
+  if (!VALID_DIFFICULTIES.has(entry.difficulty)) return false;
+  if (
+    entry.elapsedSeconds !== undefined &&
+    (!Number.isInteger(entry.elapsedSeconds) || entry.elapsedSeconds < 0 || entry.elapsedSeconds > 86400)
+  ) {
+    return false;
+  }
+  if (entry.note !== undefined && (typeof entry.note !== 'string' || entry.note.length > 500)) {
+    return false;
+  }
+  return true;
 }
 
 function isValidBlock(block) {
@@ -127,6 +151,16 @@ export function readBackupFile(file) {
         if (!parsed.blocks.every(isValidBlock)) {
           reject(new Error('O backup contém blocos com formato inválido.'));
           return;
+        }
+        if (parsed.questionLogs !== undefined) {
+          if (
+            !Array.isArray(parsed.questionLogs) ||
+            parsed.questionLogs.length > 20000 ||
+            !parsed.questionLogs.every(isValidQuestionLog)
+          ) {
+            reject(new Error('O backup contém registros de questões inválidos.'));
+            return;
+          }
         }
         if (parsed.history !== undefined) {
           if (!isPlainObject(parsed.history)) {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, screen, shell } from 'electron';
+import { app, BrowserWindow, globalShortcut, Menu, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -47,6 +47,16 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     buildAppMenu();
     await createWindow();
+
+    try {
+      globalShortcut.register('CommandOrControl+Shift+T', () => {
+        openTimerWidgetWindow({ initialHash: '#interrupt' }).catch((err) => {
+          console.error('[Pauta] Falha ao acionar atalho do widget:', err);
+        });
+      });
+    } catch {
+      // ignore global shortcut registration conflicts
+    }
 
     app.on('activate', async () => {
       await focusOrCreateMainWindow();
@@ -190,19 +200,35 @@ async function focusOrCreateMainWindow() {
   mainWindow.focus();
 }
 
-async function openTimerWidgetWindow() {
+function resizeWidgetWindow(width, height) {
+  if (!timerWidgetWindow || timerWidgetWindow.isDestroyed()) return;
+  const bounds = timerWidgetWindow.getBounds();
+  if (bounds.width === width && bounds.height === height) return;
+  const rightEdge = bounds.x + bounds.width;
+  const nextX = Math.max(0, rightEdge - width);
+  timerWidgetWindow.setResizable(true);
+  timerWidgetWindow.setBounds({ x: nextX, y: bounds.y, width, height }, true);
+  timerWidgetWindow.setResizable(false);
+}
+
+async function openTimerWidgetWindow({ initialHash = '' } = {}) {
   const localOrigin = await ensureServerRunning();
+  const wantExpanded = initialHash === '#expanded' || initialHash === '#interrupt';
+  const width = wantExpanded ? 368 : 316;
+  const height = wantExpanded ? 496 : 176;
 
   if (timerWidgetWindow && !timerWidgetWindow.isDestroyed()) {
     if (timerWidgetWindow.isMinimized()) timerWidgetWindow.restore();
+    if (initialHash) {
+      resizeWidgetWindow(width, height);
+      await timerWidgetWindow.loadURL(`${localOrigin}/timer-widget.html${initialHash}`);
+    }
     timerWidgetWindow.show();
     timerWidgetWindow.focus();
     return;
   }
 
   const workArea = screen.getPrimaryDisplay().workArea;
-  const width = 316;
-  const height = 176;
   const x = Math.round(workArea.x + workArea.width - width - 20);
   const y = Math.round(workArea.y + 20);
 
@@ -236,6 +262,18 @@ async function openTimerWidgetWindow() {
   registerSessionTokenHook(timerWidgetWindow.webContents.session, localOrigin);
   attachOriginNavigationLock(timerWidgetWindow.webContents, localOrigin);
 
+  timerWidgetWindow.webContents.on('did-navigate-in-page', (_event, url) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin === localOrigin && parsed.pathname === '/timer-widget.html') {
+        const exp = parsed.hash === '#expanded' || parsed.hash === '#interrupt';
+        resizeWidgetWindow(exp ? 368 : 316, exp ? 496 : 176);
+      }
+    } catch {
+      // ignore invalid URLs
+    }
+  });
+
   timerWidgetWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
@@ -258,7 +296,7 @@ async function openTimerWidgetWindow() {
     timerWidgetWindow = null;
   });
 
-  await timerWidgetWindow.loadURL(`${localOrigin}/timer-widget.html`);
+  await timerWidgetWindow.loadURL(`${localOrigin}/timer-widget.html${initialHash}`);
 }
 
 async function createWindow() {
@@ -291,7 +329,7 @@ async function createWindow() {
     try {
       const parsed = new URL(url);
       if (parsed.origin === localOrigin && parsed.pathname === '/timer-widget.html') {
-        openTimerWidgetWindow().catch((err) => {
+        openTimerWidgetWindow({ initialHash: parsed.hash }).catch((err) => {
           console.error('[Pauta] Falha ao abrir widget:', err);
         });
         return { action: 'deny' };
@@ -319,6 +357,10 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
 });
 
 app.on('before-quit', () => {

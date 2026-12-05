@@ -3,6 +3,7 @@ import { getAnalyticsChartState, renderAnalyticsView } from './analytics.js';
 import { createDisciplinesController } from './disciplines.js';
 import { renderWeeklyGrid } from './grid.js';
 import { createBlockModalController } from './modal.js';
+import { createQuestionsController } from './questions.js';
 import { exportReportPdf, exportReportPng } from './report-export.js';
 import {
   ANPEC_DISCIPLINES,
@@ -40,6 +41,7 @@ const viewTabs = Array.from(document.querySelectorAll('.view-tab'));
 const viewPanes = {
   grid: document.getElementById('view-grid'),
   disciplines: document.getElementById('view-disciplines'),
+  questions: document.getElementById('view-questions'),
   analytics: document.getElementById('view-analytics'),
 };
 
@@ -141,6 +143,50 @@ const timerCtrl = createTimerController({
       block.actualMinutes = Number(block.actualMinutes || 0) + minsToAdd;
       commitChange(true);
     }
+  },
+  onSaveQuestionLogs: (entries) => {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    if (!Array.isArray(appState.questionLogs)) appState.questionLogs = [];
+    appState.questionLogs.push(...entries);
+    commitChange(true);
+    showToast(
+      entries.length === 1
+        ? '1 questão salva no Painel.'
+        : `${entries.length} questões salvas no Painel.`,
+    );
+  },
+  onNotify: showToast,
+});
+
+const questionsCtrl = createQuestionsController({
+  getState: () => appState,
+  onAddQuestionLogs: (entries) => {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    if (!Array.isArray(appState.questionLogs)) appState.questionLogs = [];
+    appState.questionLogs.push(...entries);
+    commitChange(true);
+    showToast(
+      entries.length === 1
+        ? '1 questão registrada.'
+        : `${entries.length} questões registradas.`,
+    );
+  },
+  onUpdateQuestionDifficulty: (logId, nextDifficulty) => {
+    if (!Array.isArray(appState.questionLogs)) return;
+    const target = appState.questionLogs.find((q) => q.id === logId);
+    if (!target) return;
+    target.difficulty = nextDifficulty;
+    commitChange(true);
+  },
+  onDeleteQuestionLog: (logId) => {
+    if (!Array.isArray(appState.questionLogs)) return;
+    appState.questionLogs = appState.questionLogs.filter((q) => q.id !== logId);
+    commitChange(true);
+    showToast('Registro de questão removido.');
+  },
+  onLaunchWidgetSession: (sessionConfig) => {
+    timerCtrl.startQuestionSession(sessionConfig);
+    showToast('Sessão enviada para o Widget Flutuante.');
   },
   onNotify: showToast,
 });
@@ -262,6 +308,8 @@ function renderAll() {
     });
   } else if (activeView === 'disciplines') {
     disciplinesCtrl.render();
+  } else if (activeView === 'questions') {
+    questionsCtrl.render();
   } else if (activeView === 'analytics') {
     renderAnalyticsView(analyticsContent, analyticsWeekBadge, appState, currentWeekStart, {
       onChangeStrategy: (strategy) => {
@@ -540,6 +588,12 @@ document.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (blockModalCtrl.isOpen() || (exportModal && !exportModal.hidden)) return;
+
+  if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'T' || e.key === 't')) {
+    e.preventDefault();
+    timerCtrl.interruptForDifficultyRating();
+    return;
+  }
 
   if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();

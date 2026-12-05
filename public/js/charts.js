@@ -275,3 +275,49 @@ export function renderEvolutionSvg(evolutionData, { phase = 'aprendendo', mode =
     </div>
   `;
 }
+
+export function renderQuestionDifficultyChartMarkup(diffMetrics) {
+  const rowsHtml = diffMetrics.byDiscipline
+    .map((item) => {
+      const fPct = item.facilPct;
+      const mPct = item.mediaPct;
+      const dPct = item.dificilPct;
+      const countsLabel =
+        item.total > 0
+          ? `${item.dificil} dif. · ${item.media} méd. · ${item.facil} fác. (${item.total})`
+          : 'Sem registros';
+
+      return `
+        <div class="diff-chart-row">
+          <div class="diff-chart-head">
+            <span class="diff-chart-name">
+              <span class="disc-swatch" style="background:${item.color}"></span>
+              ${escapeHtml(item.disc.name)}
+            </span>
+            <span class="diff-chart-counts tabular-muted">${countsLabel}</span>
+          </div>
+          <div class="diff-stacked-track" role="img" aria-label="${escapeHtml(item.disc.name)}: ${countsLabel}">
+            ${
+              item.total > 0
+                ? `
+                  <div class="diff-seg is-dificil" style="width:${dPct}%" title="Difíceis: ${item.dificil} (${dPct}%)"></div>
+                  <div class="diff-seg is-media" style="width:${mPct}%" title="Médias: ${item.media} (${mPct}%)"></div>
+                  <div class="diff-seg is-facil" style="width:${fPct}%" title="Fáceis: ${item.facil} (${fPct}%)"></div>
+                `
+                : '<div class="diff-seg is-empty" style="width:100%"></div>'
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="diff-chart-list">${rowsHtml}</div>
+    <div class="diff-chart-legend">
+      <span class="diff-legend-item"><span class="diff-legend-dot is-dificil"></span>Difícil</span>
+      <span class="diff-legend-item"><span class="diff-legend-dot is-media"></span>Média</span>
+      <span class="diff-legend-item"><span class="diff-legend-dot is-facil"></span>Fácil</span>
+    </div>
+  `;
+}

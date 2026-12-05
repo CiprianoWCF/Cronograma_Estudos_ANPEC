@@ -117,6 +117,13 @@ export function createTimerController(deps) {
       if (msg.requestId) {
         channel.post({ type: 'log-ack', requestId: msg.requestId });
       }
+    } else if (msg.type === 'save-questions' && Array.isArray(msg.entries)) {
+      if (typeof deps.onSaveQuestionLogs === 'function') {
+        deps.onSaveQuestionLogs(msg.entries);
+      }
+      if (msg.requestId) {
+        channel.post({ type: 'save-questions-ack', requestId: msg.requestId });
+      }
     }
   });
 
@@ -161,11 +168,25 @@ export function createTimerController(deps) {
   function openForBlock(blockId = null) {
     bar.hidden = false;
     const nextTitle = resolveBlockLabel(blockId);
+    const appState = deps.getState();
+    const block = blockId ? appState?.blocks?.find((b) => b.id === blockId) : null;
+    const blockDiscId = block?.entries?.[0]?.disciplineId;
+    const blockModId = block?.entries?.[0]?.moduleId;
+
+    const nextStudySession = blockDiscId
+      ? {
+          ...state.studySession,
+          disciplineId: blockDiscId,
+          ...(blockModId ? { moduleId: blockModId } : {}),
+        }
+      : state.studySession;
+
     if (blockId) {
       syncAndBroadcast({
         ...state,
         linkedBlockId: blockId,
         linkedBlockTitle: nextTitle,
+        studySession: nextStudySession,
         accumulatedSeconds: 0,
         startedAtMs: Date.now(),
         running: true,
@@ -176,8 +197,20 @@ export function createTimerController(deps) {
         ...state,
         linkedBlockId: null,
         linkedBlockTitle: nextTitle,
+        studySession: nextStudySession,
       });
     }
+  }
+
+  function openWidgetUrl(hash) {
+    const isExpanded = hash === '#expanded' || hash === '#interrupt';
+    const w = isExpanded ? 368 : 316;
+    const h = isExpanded ? 496 : 176;
+    window.open(
+      `/timer-widget.html${hash}`,
+      'anpec-timer-widget',
+      `width=${w},height=${h},resizable=no,menubar=no,toolbar=no,location=no,status=no`,
+    );
   }
 
   function openFloatingWidget() {
@@ -185,11 +218,42 @@ export function createTimerController(deps) {
       ...state,
       linkedBlockTitle: resolveBlockLabel(state.linkedBlockId),
     });
-    window.open(
-      '/timer-widget.html',
-      'anpec-timer-widget',
-      'width=316,height=176,resizable=no,menubar=no,toolbar=no,location=no,status=no',
-    );
+    openWidgetUrl(state.widgetExpanded ? '#expanded' : '#compact');
+  }
+
+  function startQuestionSession({ disciplineId, moduleId, phase, questionRefs = [] }) {
+    const existing = state.studySession?.questions || [];
+    const nextQuestions = [...existing];
+    for (let i = 0; i < questionRefs.length; i += 1) {
+      const ref = questionRefs[i];
+      if (!nextQuestions.some((q) => q.ref.toLowerCase() === ref.toLowerCase())) {
+        nextQuestions.push({ id: `sq-${Date.now().toString(36)}-${i}`, ref, difficulty: null });
+      }
+    }
+    syncAndBroadcast({
+      ...state,
+      widgetExpanded: true,
+      studySession: {
+        disciplineId,
+        moduleId,
+        phase,
+        questions: nextQuestions,
+      },
+    });
+    openWidgetUrl('#expanded');
+  }
+
+  function interruptForDifficultyRating() {
+    const elapsed = computeElapsedSeconds(state);
+    syncAndBroadcast({
+      ...state,
+      accumulatedSeconds: state.running ? elapsed : state.accumulatedSeconds,
+      startedAtMs: null,
+      running: false,
+      completedCycle: false,
+      widgetExpanded: true,
+    });
+    openWidgetUrl('#interrupt');
   }
 
   playPauseBtn.addEventListener('click', () => {
@@ -251,6 +315,8 @@ export function createTimerController(deps) {
   return {
     openForBlock,
     openFloatingWidget,
+    startQuestionSession,
+    interruptForDifficultyRating,
     render,
   };
 }

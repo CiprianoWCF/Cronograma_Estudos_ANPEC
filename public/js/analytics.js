@@ -2,12 +2,14 @@ import {
   renderDisciplineProgressSvg,
   renderEvolutionSvg,
   renderPriorityBreakdownMarkup,
+  renderQuestionDifficultyChartMarkup,
   renderTimePieChartMarkup,
 } from './charts.js';
 import {
   ANPEC_DISCIPLINES,
   computeAnpecMetrics,
   computeEvolutionSeries,
+  computeQuestionDifficultyMetrics,
   computeStudyTimeSlices,
   computeWeekSummary,
   escapeHtml,
@@ -52,6 +54,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
     source: chartState.timeSource,
   });
   const evolution = computeEvolutionSeries(state);
+  const diffMetrics = computeQuestionDifficultyMetrics(state);
 
   const weeklyActivitiesGoal = Number(state.settings?.weeklyActivitiesGoal ?? 100);
   const weeklyQuestionsGoal = Number(state.settings?.weeklyQuestionsGoal ?? 100);
@@ -281,6 +284,67 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
         <div class="kpi-sub">Itens sinalizados como rever</div>
       </div>
     </div>
+
+    <!-- Question Difficulty Map -->
+    <section class="analytics-panel chart-card">
+      <div class="chart-card-head">
+        <div>
+          <h2>Mapa de dificuldade nas questões ANPEC</h2>
+          <p class="chart-sub">Identifique em quais disciplinas e módulos você encontrou maior dificuldade ao resolver questões.</p>
+        </div>
+        <div class="diff-summary-pills tabular">
+          <span class="diff-stat-pill">Total: ${diffMetrics.total}</span>
+          <span class="diff-stat-pill is-dificil">Difíceis: ${diffMetrics.dificil} (${diffMetrics.dificilPct}%)</span>
+          <span class="diff-stat-pill is-media">Médias: ${diffMetrics.media} (${diffMetrics.mediaPct}%)</span>
+          <span class="diff-stat-pill is-facil">Fáceis: ${diffMetrics.facil} (${diffMetrics.facilPct}%)</span>
+        </div>
+      </div>
+
+      ${renderQuestionDifficultyChartMarkup(diffMetrics)}
+
+      <div class="hard-modules-wrap">
+        <h3 class="hard-modules-title">Módulos com maior dificuldade</h3>
+        ${
+          diffMetrics.hardestModules.length === 0
+            ? '<div class="empty-state">Nenhuma questão classificada ainda. Use a aba <strong>Questões</strong> ou o atalho <strong>Shift + T</strong> no Widget do Cronômetro para registrar fáceis, médias e difíceis.</div>'
+            : `<div class="hard-modules-grid">${diffMetrics.hardestModules
+                .slice(0, 8)
+                .map(
+                  (m) => `
+                    <div class="hard-module-card">
+                      <div class="hard-module-head">
+                        <div class="hard-module-meta">
+                          <span class="disc-swatch" style="background:${m.color}"></span>
+                          <span class="hard-module-disc">${escapeHtml(m.disc.shortName)}</span>
+                          <span class="hard-module-name">${escapeHtml(m.mod.name)}</span>
+                        </div>
+                        <button type="button" class="mini-link-btn goto-content-btn" data-disc-id="${escapeHtml(m.disc.id)}" data-mod-id="${escapeHtml(m.mod.id)}">Abrir módulo</button>
+                      </div>
+                      <div class="diff-stacked-track is-compact">
+                        <div class="diff-seg is-dificil" style="width:${m.dificilPct}%"></div>
+                        <div class="diff-seg is-media" style="width:${m.mediaPct}%"></div>
+                        <div class="diff-seg is-facil" style="width:${m.facilPct}%"></div>
+                      </div>
+                      <div class="hard-module-counts tabular">
+                        <span class="is-diff-dificil">${m.dificil} difíceis</span>
+                        <span class="is-diff-media">${m.media} médias</span>
+                        <span class="is-diff-facil">${m.facil} fáceis</span>
+                        <span class="tabular-muted">(${m.aprendendoCount} apr. · ${m.praticandoCount} prat.)</span>
+                      </div>
+                      ${
+                        m.hardRefs.length > 0
+                          ? `<div class="hard-refs-row">${m.hardRefs
+                              .map((r) => `<span class="hard-ref-chip">${escapeHtml(r)}</span>`)
+                              .join('')}</div>`
+                          : ''
+                      }
+                    </div>
+                  `,
+                )
+                .join('')}</div>`
+        }
+      </div>
+    </section>
 
     <!-- Progress by Discipline -->
     <section class="analytics-panel">

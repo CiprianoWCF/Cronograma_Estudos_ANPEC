@@ -753,5 +753,6 @@ export function createFreshAnpecState() {
     progress: {},
     history: {},
     blocks: [],
+    questionLogs: [],
   };
 }

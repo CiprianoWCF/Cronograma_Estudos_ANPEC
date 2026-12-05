@@ -18,6 +18,9 @@
         <span id="widget-target-label" class="widget-target-label" title="Sessão livre de estudo">Sessão livre de estudo</span>
       </div>
       <div class="widget-window-actions">
+        <button id="widget-toggle-panel-btn" class="widget-pill-toggle" type="button" aria-expanded="false" aria-controls="widget-questions-panel" title="Mostrar ou ocultar detalhes das questões">
+          Questões ▾
+        </button>
         <button id="widget-open-main-btn" class="widget-icon-btn" type="button" title="Abrir janela principal do Cronograma ANPEC" aria-label="Abrir janela principal">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
@@ -52,6 +55,32 @@
       <button id="widget-log-btn" class="widget-ghost-btn" type="button">Registrar</button>
       <button id="widget-reset-btn" class="widget-ghost-btn widget-reset-btn" type="button" title="Zerar cronômetro">Zerar</button>
     </footer>
+
+    <section id="widget-questions-panel" class="widget-questions-panel" hidden aria-label="Questões da sessão">
+      <div class="wq-divider"></div>
+
+      <div class="wq-context-row">
+        <select id="wq-disc" class="wq-select" aria-label="Disciplina"></select>
+        <div class="wq-phase-switch" role="group" aria-label="Fase de estudo">
+          <button id="wq-phase-aprendendo" class="wq-phase-chip" type="button">Aprendendo</button>
+          <button id="wq-phase-praticando" class="wq-phase-chip is-active" type="button">Praticando</button>
+        </div>
+      </div>
+
+      <select id="wq-mod" class="wq-select wq-select-full" aria-label="Módulo"></select>
+
+      <form id="wq-add-form" class="wq-add-form">
+        <input id="wq-input" type="text" class="wq-input" maxlength="160" placeholder="Ex: ANPEC 2024/Q01, ANPEC 2024/Q02" aria-label="Código da questão" />
+        <button id="wq-add-btn" class="wq-add-btn" type="submit" title="Adicionar questão">+</button>
+      </form>
+
+      <div id="wq-list" class="wq-list"></div>
+
+      <div class="wq-panel-footer">
+        <button id="wq-save-btn" class="wq-save-btn" type="button">Salvar questões no Painel</button>
+        <span class="wq-shortcut-hint">Atalho: Shift + T pausa e abre classificação</span>
+      </div>
+    </section>
   </div>
 
   <script type="module" src="/js/timer-widget.js"></script>

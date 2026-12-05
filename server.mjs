@@ -12,7 +12,11 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const PUBLIC_REAL_DIR = fs.realpathSync(PUBLIC_DIR);
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5MB
 const MAX_BLOCKS = 10000;
+const MAX_QUESTION_LOGS = 20000;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_DISCIPLINES = new Set(['mat', 'est', 'micro', 'macro']);
+const VALID_PHASES = new Set(['aprendendo', 'praticando']);
+const VALID_DIFFICULTIES = new Set(['facil', 'media', 'dificil']);
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -88,6 +92,27 @@ function validateBlockItem(block) {
   return true;
 }
 
+function validateQuestionLogItem(entry) {
+  if (!isPlainObject(entry)) return false;
+  if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) return false;
+  if (typeof entry.date !== 'string' || !ISO_DATE_RE.test(entry.date)) return false;
+  if (!VALID_DISCIPLINES.has(entry.disciplineId)) return false;
+  if (typeof entry.moduleId !== 'string' || entry.moduleId.length === 0 || entry.moduleId.length > 64) return false;
+  if (!VALID_PHASES.has(entry.phase)) return false;
+  if (typeof entry.questionRef !== 'string' || entry.questionRef.trim().length === 0 || entry.questionRef.length > 80) return false;
+  if (!VALID_DIFFICULTIES.has(entry.difficulty)) return false;
+  if (
+    entry.elapsedSeconds !== undefined &&
+    (!Number.isInteger(entry.elapsedSeconds) || entry.elapsedSeconds < 0 || entry.elapsedSeconds > 86400)
+  ) {
+    return false;
+  }
+  if (entry.note !== undefined && (typeof entry.note !== 'string' || entry.note.length > 500)) {
+    return false;
+  }
+  return true;
+}
+
 function validateStatePayload(data) {
   if (!isPlainObject(data)) {
     return 'Corpo JSON inválido.';
@@ -143,6 +168,19 @@ function validateStatePayload(data) {
       const year = Number(key.slice(0, 4));
       if (!Number.isInteger(year) || year < 2000 || year > 2100) {
         return 'Ano de histórico fora do intervalo permitido.';
+      }
+    }
+  }
+  if (data.questionLogs !== undefined) {
+    if (!Array.isArray(data.questionLogs)) {
+      return 'Campo "questionLogs" deve ser um array.';
+    }
+    if (data.questionLogs.length > MAX_QUESTION_LOGS) {
+      return 'Quantidade de registros de questões excede o limite permitido.';
+    }
+    for (let i = 0; i < data.questionLogs.length; i += 1) {
+      if (!validateQuestionLogItem(data.questionLogs[i])) {
+        return `Registro de questão inválido na posição ${i}.`;
       }
     }
   }
