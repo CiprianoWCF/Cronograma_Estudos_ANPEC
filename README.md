@@ -1,46 +1,115 @@
-# Cronograma ANPEC — Planejador de Estudos e Rotina
+# Cronograma ANPEC
 
-Aplicativo desktop local (macOS e Windows) para organização de horários em blocos de 15 minutos, acompanhamento oficial de disciplinas, módulos, aulas e listas da ANPEC, controle de tempo e exportação de relatórios em PDF/PNG.
+![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=node.js&logoColor=white)
+![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows-0F172A)
+![License](https://img.shields.io/badge/License-MIT-blue)
 
-## Onde ficam salvos os seus dados
-Todos os dados são gravados localmente no computador (sem nuvem, sem login e sem custos):
+Aplicativo desktop local (**macOS** e **Windows**) para planejamento de estudos voltado ao exame da **ANPEC**, com grade semanal em blocos de 15 minutos, catálogo oficial de disciplinas e módulos, widget flutuante de cronômetro, acompanhamento de questões por dificuldade, painel analítico com exportação em PDF/PNG e API HTTP local para automação segura.
+
+---
+
+## Principais Funcionalidades
+
+- **Grade Semanal (blocos de 15 min):** planejamento visual de blocos de estudo e rotina pessoal com arrastar/soltar, metas semanais por disciplina e cópia da semana anterior.
+- **Catálogo Oficial ANPEC:** acompanhamento completo de **Matemática**, **Estatística**, **Microeconomia** e **Macroeconomia**, com tópicos, listas (`L1`/`L2`), prioridades (*Extensivo* / *Intensivo*) e marcação de revisão.
+- **Widget Flutuante (*Always-on-Top*):** cronômetro compacto sobre outros apps com modo expandido, integrado ao catálogo e acionável pelo atalho `Shift + T` (ou `Cmd/Ctrl + Shift + T` no desktop) para registrar a dificuldade das questões resolvidas.
+- **Aba de Questões & Painel Analítico:** histórico pesquisável de questões (`AAAA/Qn`) classificadas em *Fácil*, *Média* e *Difícil*, mapa de dificuldade por módulo/disciplina, curva de evolução e exportação de relatório em **PDF** e **PNG**.
+- **100% Offline & Privado:** sem nuvem, sem login e sem telemetria. Todos os dados ficam gravados localmente no computador.
+- **API HTTP Local (porta `8080`):** permite que assistentes e scripts locais ou via **Tailscale** leiam e atualizem o cronograma com validação estrita, escrita atômica e atualização da interface em tempo real.
+
+---
+
+## Estrutura do Projeto
+
+```text
+pauta-agenda/
+├── electron/
+│   ├── main.mjs          # Processo principal Electron, janelas, atalhos e menu
+│   └── local-api.mjs     # Servidor HTTP local (porta 8080, Bearer auth, Tailscale)
+├── public/
+│   ├── index.html        # Interface principal (Grade, Disciplinas, Questões, Painel)
+│   ├── timer-widget.html # Janela flutuante do cronômetro
+│   └── js/               # Módulos ES (estado, catálogo ANPEC, gráficos, SSE)
+├── server.mjs            # Servidor interno da UI, persistência atômica e canal SSE
+├── package.json          # Scripts e configuração do electron-builder
+└── .github/workflows/    # Build automatizado para Windows e macOS (GitHub Actions)
+```
+
+---
+
+## Como Executar Localmente
+
+Pré-requisitos: **Node.js 20+** e **npm**.
+
+```bash
+# Instalar dependências
+npm install
+
+# Executar em modo aplicativo desktop (Electron)
+npm run dev:desktop
+
+# Ou executar apenas o servidor web local (http://127.0.0.1:3456)
+npm start
+```
+
+---
+
+## Gerar Instaladores (macOS e Windows)
+
+### Localmente
+```bash
+# macOS (.app e .dmg em dist/)
+npm run build:mac
+
+# Windows (.exe portátil e instalador NSIS em dist/)
+npm run build:win
+```
+
+### Via GitHub Actions (gratuito)
+1. No GitHub, abra a aba **Actions** → **Build Desktop (Windows e macOS)** → **Run workflow**.
+2. Ao concluir, baixe os artefatos **Cronograma-ANPEC-Windows** ou **Cronograma-ANPEC-macOS**.
+
+> **Nota de primeira abertura (apps sem assinatura paga):**
+> - **macOS:** clique com o botão direito em `Cronograma ANPEC.app` → **Abrir** (ou libere em *Ajustes do Sistema → Privacidade e Segurança*).
+> - **Windows:** se o SmartScreen aparecer, clique em **Mais informações → Executar assim mesmo**.
+
+---
+
+## Onde Ficam Salvos os Dados
+
 - **macOS (app desktop):** `~/Library/Application Support/Cronograma ANPEC/pauta-data.json`
 - **Windows (app desktop):** `%APPDATA%\Cronograma ANPEC\pauta-data.json`
-- **Modo servidor local (`npm start`):** `./data/pauta-data.json`
+- **Modo servidor web (`npm start`):** `./data/pauta-data.json`
 
-## Como gerar o `.exe` para Windows (gratuito via GitHub Actions)
-1. Suba este projeto para um repositório no GitHub (público ou privado).
-2. No GitHub, abra a aba **Actions** → **Build Desktop (Windows e macOS)** → clique em **Run workflow**.
-3. Ao concluir (~2 minutos), baixe o artefato **Cronograma-ANPEC-Windows** contendo:
-   - `Cronograma-ANPEC-Windows-Portable.exe` (abre direto sem instalar nada);
-   - `Cronograma-ANPEC-Windows-Instalador.exe` (instalador com atalho na Área de Trabalho).
+---
 
-> **Nota de primeira abertura (apps pessoais sem assinatura paga):**
-> - No **macOS**, na primeira vez clique com o botão direito em `Cronograma ANPEC.app` → **Abrir** (ou libere em *Ajustes do Sistema → Privacidade e Segurança*).
-> - No **Windows**, se o SmartScreen aparecer, clique em **Mais informações → Executar assim mesmo**.
-
-## API HTTP Local (porta 8080) e Tailscale
+## API HTTP Local (porta `8080`) e Tailscale
 
 O app desktop inicia automaticamente uma API HTTP local junto com o aplicativo e a encerra ao sair:
 
 - **Porta fixa:** `8080`
-- **Endereços em escuta:** apenas `127.0.0.1` e, quando o Tailscale estiver ativo no Mac, o IP privado do Tailscale (`100.64.0.0/10`). Nunca escuta em `0.0.0.0`.
+- **Endereços em escuta:** `127.0.0.1` e, quando o Tailscale estiver ativo, os IPs privados do Tailscale (`100.64.0.0/10` e `fd7a:115c:a1e0::/48`). Nunca escuta em `0.0.0.0`.
 - **Autenticação:** todas as rotas (exceto `GET /health`) exigem `Authorization: Bearer <token>`.
-- **Onde consultar o token:** gerado na primeira execução com permissão `600` em `~/Library/Application Support/Cronograma ANPEC/api-token` (ou no menu **Janela → API Local (porta 8080)... → Copiar Token**).
+- **Token e logs:** gerados automaticamente com permissão `600` em `~/Library/Application Support/Cronograma ANPEC/` (`api-token` e `api-access.log`), também acessíveis pelo menu **Janela → API Local (porta 8080)...**.
 - **IP do Tailscale no Mac:** execute `tailscale ip -4`.
-- **Persistência:** toda alteração grava atomicamente no mesmo `pauta-data.json` (criando backup `pauta-data.json.bak` antes) e atualiza a interface aberta em tempo real.
+- **Persistência:** toda alteração grava atomicamente no mesmo `pauta-data.json` (com backup `pauta-data.json.bak`) e atualiza a interface aberta em tempo real via SSE.
 
 ### Endpoints disponíveis
-- `GET /health` *(público)* — status da API (`{"ok":true,"app":"cronograma-anpec","version":2}`)
-- `GET /pauta` — retorna o `pauta-data.json` completo
-- `GET /questions`, `POST /questions`, `PATCH /questions/{id}`, `DELETE /questions/{id}`
-- `GET /blocks`, `POST /blocks`, `PATCH /blocks/{id}`, `DELETE /blocks/{id}`
-- `PATCH /progress/{chave}` *(ex: `Mat|1|1` ou `Mat%7C1%7C1`)*
-- `PATCH /settings`
+| Método | Rota | Descrição |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Status da API *(público)* |
+| `GET` | `/pauta` | Retorna o `pauta-data.json` completo |
+| `GET` / `POST` | `/questions` | Lista ou cria uma/várias questões (`qlog-*`) |
+| `PATCH` / `DELETE` | `/questions/{id}` | Atualiza ou remove uma questão |
+| `GET` / `POST` | `/blocks` | Lista ou cria blocos da grade (`blk-*`) |
+| `PATCH` / `DELETE` | `/blocks/{id}` | Atualiza ou remove um bloco |
+| `PATCH` | `/progress/{chave}` | Atualiza progresso de um item (ex: `Mat\|1\|1`) |
+| `PATCH` | `/settings` | Atualiza configurações do app |
 
 > Valores válidos de `difficulty`: `facil`, `media` (também aceita `medio`, salvo como `media`) ou `dificil` — **sem acento**.
 
-### Testes rápidos com `curl`
+### Exemplos com `curl`
 ```bash
 TOKEN=$(cat "$HOME/Library/Application Support/Cronograma ANPEC/api-token")
 
@@ -56,12 +125,18 @@ curl -i -X POST http://127.0.0.1:8080/questions \
   -H "Content-Type: application/json" \
   -d '{"disciplineId":"macro","moduleId":"macro-6","phase":"praticando","questionRef":"2006/Q9","difficulty":"media"}'
 
-# 4. Validação de acento (deve retornar 400)
+# 4. Validação de acento (retorna 400)
 curl -i -X POST http://127.0.0.1:8080/questions \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"disciplineId":"macro","moduleId":"macro-6","phase":"praticando","questionRef":"2006/Q10","difficulty":"média"}'
 
-# 5. Sem token (deve retornar 401)
+# 5. Sem token (retorna 401)
 curl -i http://127.0.0.1:8080/questions
 ```
+
+---
+
+## Licença
+
+Distribuído sob a licença **MIT**. Veja [LICENSE](LICENSE) para mais detalhes.
