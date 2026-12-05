@@ -53,9 +53,57 @@ function timingSafeEqualStr(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function sendJson(res, statusCode, body) {
+function writeJsonResponse(res, statusCode, body) {
+  const json = JSON.stringify(body);
   res.writeHead(statusCode, API_SECURITY_HEADERS);
-  res.end(JSON.stringify(body));
+  res.end(json);
+  return json;
+}
+
+function summarizeResponse(body, json) {
+  if (json.length <= 240) {
+    return json.replace(/[\r\n]+/g, ' ');
+  }
+  if (Array.isArray(body)) {
+    return `array(${body.length} items, ${Buffer.byteLength(json, 'utf-8')} bytes)`;
+  }
+  if (isPlainObject(body)) {
+    const keys = Object.keys(body).slice(0, 6).join(',');
+    return `object(keys=[${keys}], ${Buffer.byteLength(json, 'utf-8')} bytes)`;
+  }
+  return `json(${Buffer.byteLength(json, 'utf-8')} bytes)`;
+}
+
+function sanitizeLogToken(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ');
+}
+
+function createAccessLogger(dataDir) {
+  const logFile = path.join(dataDir, 'api-access.log');
+  const maxBytes = 1024 * 1024;
+
+  const append = (line) => {
+    const cleanLine = `[${new Date().toISOString()}] ${sanitizeLogToken(line)}`;
+    console.log(`[Pauta API] ${cleanLine}`);
+    try {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+      if (fs.existsSync(logFile)) {
+        const stat = fs.lstatSync(logFile);
+        if (stat.isFile() && stat.size > maxBytes) {
+          fs.renameSync(logFile, `${logFile}.old`);
+        }
+      }
+      const isNew = !fs.existsSync(logFile);
+      fs.appendFileSync(logFile, `${cleanLine}\n`, { encoding: 'utf-8', mode: 0o600 });
+      if (isNew) {
+        fs.chmodSync(logFile, 0o600);
+      }
+    } catch {
+      // never fail requests because of access logging
+    }
+  };
+
+  return { logFile, append };
 }
 
 function getLocalTodayIso() {
@@ -573,46 +621,61 @@ export async function startLocalApi({
   }
 
   const { token: apiToken, tokenFile } = ensureApiToken(dataDir);
+  const { logFile, append: appendAccessLog } = createAccessLogger(dataDir);
 
   const requestHandler = async (req, res) => {
+    const remoteIp = req.socket?.remoteAddress || 'unknown';
+    const remotePort = req.socket?.remotePort ?? '-';
+    const localIp = req.socket?.localAddress || 'unknown';
+    const localPort = req.socket?.localPort ?? port;
+    let loggedPath = String(req.url || '/').split('?')[0];
+
+    const reply = (statusCode, body) => {
+      const json = writeJsonResponse(res, statusCode, body);
+      appendAccessLog(
+        `HTTP from=${remoteIp}:${remotePort} to=${localIp}:${localPort} method=${req.method || '?'} path=${loggedPath} status=${statusCode} response=${summarizeResponse(body, json)}`,
+      );
+    };
+
     try {
       let pathname;
       try {
         const hostHeader = typeof req.headers.host === 'string' && req.headers.host ? req.headers.host : '127.0.0.1';
         const reqUrl = new URL(req.url || '/', `http://${hostHeader}`);
         pathname = decodeURIComponent(reqUrl.pathname);
+        loggedPath = pathname;
       } catch {
-        sendJson(res, 400, { ok: false, error: 'URL inválida.' });
+        reply(400, { ok: false, error: 'URL inválida.' });
         return;
       }
 
       if (pathname === '/health') {
         if (req.method !== 'GET') {
-          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          reply(405, { ok: false, error: 'Método não permitido.' });
           return;
         }
-        sendJson(res, 200, { ok: true, app: 'cronograma-anpec', version: 2 });
+        reply(200, { ok: true, app: 'cronograma-anpec', version: 2 });
         return;
       }
 
       if (!isAuthorizedRequest(req, apiToken)) {
-        sendJson(res, 401, { ok: false, error: 'Não autorizado.' });
+        reply(401, { ok: false, error: 'Não autorizado.' });
         return;
       }
 
       if (pathname === '/pauta') {
         if (req.method !== 'GET') {
-          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          reply(405, { ok: false, error: 'Método não permitido.' });
           return;
         }
-        sendJson(res, 200, store.readState());
+        reply(200, store.readState());
         return;
       }
 
       if (pathname === '/questions') {
         if (req.method === 'GET') {
           const state = store.readState();
-          sendJson(res, 200, Array.isArray(state.questionLogs) ? state.questionLogs : []);
+          reply(200, Array.isArray(state.questionLogs) ? state.questionLogs : []);
           return;
         }
         if (req.method === 'POST') {
@@ -633,10 +696,10 @@ export async function startLocalApi({
             return { result: isArrayInput ? createdRecords : createdRecords[0] };
           });
           onMutated();
-          sendJson(res, 201, created);
+          reply(201, created);
           return;
         }
-        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        reply(405, { ok: false, error: 'Método não permitido.' });
         return;
       }
 
@@ -664,7 +727,7 @@ export async function startLocalApi({
             return { result: nextItem };
           });
           onMutated();
-          sendJson(res, 200, updated);
+          reply(200, updated);
           return;
         }
         if (req.method === 'DELETE') {
@@ -679,17 +742,17 @@ export async function startLocalApi({
             return { result: removed };
           });
           onMutated();
-          sendJson(res, 200, { ok: true, deleted });
+          reply(200, { ok: true, deleted });
           return;
         }
-        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        reply(405, { ok: false, error: 'Método não permitido.' });
         return;
       }
 
       if (pathname === '/blocks') {
         if (req.method === 'GET') {
           const state = store.readState();
-          sendJson(res, 200, Array.isArray(state.blocks) ? state.blocks : []);
+          reply(200, Array.isArray(state.blocks) ? state.blocks : []);
           return;
         }
         if (req.method === 'POST') {
@@ -703,10 +766,10 @@ export async function startLocalApi({
             return { result: block };
           });
           onMutated();
-          sendJson(res, 201, created);
+          reply(201, created);
           return;
         }
-        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        reply(405, { ok: false, error: 'Método não permitido.' });
         return;
       }
 
@@ -734,7 +797,7 @@ export async function startLocalApi({
             return { result: nextBlock };
           });
           onMutated();
-          sendJson(res, 200, updated);
+          reply(200, updated);
           return;
         }
         if (req.method === 'DELETE') {
@@ -749,16 +812,16 @@ export async function startLocalApi({
             return { result: removed };
           });
           onMutated();
-          sendJson(res, 200, { ok: true, deleted });
+          reply(200, { ok: true, deleted });
           return;
         }
-        sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+        reply(405, { ok: false, error: 'Método não permitido.' });
         return;
       }
 
       if (pathname.startsWith('/progress/')) {
         if (req.method !== 'PATCH') {
-          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          reply(405, { ok: false, error: 'Método não permitido.' });
           return;
         }
         const key = pathname.slice('/progress/'.length);
@@ -812,13 +875,13 @@ export async function startLocalApi({
           return { result: { key, progress: next } };
         });
         onMutated();
-        sendJson(res, 200, updatedProgress);
+        reply(200, updatedProgress);
         return;
       }
 
       if (pathname === '/settings') {
         if (req.method !== 'PATCH') {
-          sendJson(res, 405, { ok: false, error: 'Método não permitido.' });
+          reply(405, { ok: false, error: 'Método não permitido.' });
           return;
         }
         const body = await readJsonBody(req);
@@ -828,22 +891,22 @@ export async function startLocalApi({
           return { result: nextSettings };
         });
         onMutated();
-        sendJson(res, 200, updatedSettings);
+        reply(200, updatedSettings);
         return;
       }
 
-      sendJson(res, 404, { ok: false, error: 'Rota não encontrada.' });
+      reply(404, { ok: false, error: 'Rota não encontrada.' });
     } catch (err) {
       if (err instanceof ApiError) {
-        sendJson(res, err.statusCode, { ok: false, error: err.message });
+        reply(err.statusCode, { ok: false, error: err.message });
         return;
       }
       if (err && err.statusCode === 400) {
-        sendJson(res, 400, { ok: false, error: err.message });
+        reply(400, { ok: false, error: err.message });
         return;
       }
       console.error('[Pauta API] Erro ao processar requisição:', err?.message || err);
-      sendJson(res, 500, {
+      reply(500, {
         ok: false,
         error: 'Falha ao persistir dados em disco.',
         cause: err?.message || 'Erro interno desconhecido.',
@@ -892,6 +955,21 @@ export async function startLocalApi({
           server.requestTimeout = 15000;
           server.headersTimeout = 10000;
           const targetPort = port === 0 ? activePort : port;
+          server.on('connection', (socket) => {
+            const remote = `${socket.remoteAddress || 'unknown'}:${socket.remotePort ?? '-'}`;
+            const localPort = socket.localPort ?? server.address()?.port ?? targetPort;
+            appendAccessLog(`TCP_CONNECT from=${remote} to=${host}:${localPort}`);
+          });
+          server.on('clientError', (err, socket) => {
+            const remote = `${socket.remoteAddress || 'unknown'}:${socket.remotePort ?? '-'}`;
+            const localPort = socket.localPort ?? server.address()?.port ?? targetPort;
+            appendAccessLog(
+              `CLIENT_ERROR from=${remote} to=${host}:${localPort} code=${err?.code || 'ERR'} msg=${err?.message || 'bad request'}`,
+            );
+            if (socket.writable && !socket.destroyed) {
+              socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+            }
+          });
           try {
             const boundPort = await listenOnHost(server, targetPort, host);
             if (closed) {
@@ -901,6 +979,7 @@ export async function startLocalApi({
             if (port === 0 && activePort === 0) activePort = boundPort;
             listenersByHost.set(host, { host, port: boundPort, server });
             errorsByHost.delete(host);
+            appendAccessLog(`LISTEN host=${host} port=${boundPort}`);
           } catch (err) {
             const code = err?.code || 'LISTEN_ERROR';
             const message = err?.message || String(err);
@@ -943,6 +1022,7 @@ export async function startLocalApi({
       return Array.from(errorsByHost.values());
     },
     tokenFile,
+    logFile,
     get isRunning() {
       return listenersByHost.size > 0;
     },

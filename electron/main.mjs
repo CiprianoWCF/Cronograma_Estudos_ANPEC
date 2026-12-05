@@ -172,6 +172,7 @@ async function showLocalApiStatusDialog() {
   await localApiHandle?.syncHosts?.().catch(() => {});
   const userDataDir = app.getPath('userData');
   const tokenFile = localApiHandle?.tokenFile || path.join(userDataDir, 'api-token');
+  const logFile = localApiHandle?.logFile || path.join(userDataDir, 'api-access.log');
   const active = Boolean(localApiHandle?.isRunning);
   const endpoints = active
     ? localApiHandle.hosts.map((host) => `• http://${host}:${localApiHandle.port}`).join('\n')
@@ -187,6 +188,7 @@ async function showLocalApiStatusDialog() {
   const detail = [
     `Endereços em escuta:\n${endpoints}`,
     `Arquivo do token Bearer (permissão 600):\n${tokenFile}`,
+    `Log de conexões e respostas:\n${logFile}`,
     'Use o botão "Copiar Token" ou leia o arquivo acima quando precisar configurar o assistente.',
   ].join('\n\n') + errorLines;
 
