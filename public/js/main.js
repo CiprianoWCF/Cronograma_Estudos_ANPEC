@@ -45,6 +45,7 @@ let appState = null;
 let currentWeekStart = getWeekStart(new Date());
 let activeView = 'grid';
 let filterDisciplineId = null;
+let lastConflictToastKey = '';
 
 // DOM refs
 const sidebarEl = document.getElementById('sidebar');
@@ -207,13 +208,33 @@ const questionsCtrl = createQuestionsController({
   onNotify: showToast,
 });
 
+function notifyReviewSyncOutcome(syncRes) {
+  if (!syncRes) return;
+  if (Array.isArray(syncRes.shifted) && syncRes.shifted.length > 0) {
+    for (const item of syncRes.shifted) {
+      showToast(`Revisão ocupou o horário · “${item.blockTitle}” movido para ${item.toRange}.`);
+    }
+  }
+  if (Array.isArray(syncRes.conflicts) && syncRes.conflicts.length > 0) {
+    const sig = syncRes.conflicts.map((c) => `${c.blockId}@${c.date}:${c.blockRange}`).sort().join('|');
+    if (sig !== lastConflictToastKey) {
+      lastConflictToastKey = sig;
+      showToast('Conflito na revisão FSRS: a próxima faixa já está ocupada. Ajuste manualmente na grade.');
+    }
+  } else {
+    lastConflictToastKey = '';
+  }
+}
+
 const reviewsCtrl = createReviewsController({
   getState: () => appState,
+  getWeekStart: () => currentWeekStart,
   onRateModuleReview: (moduleId, rating, stage) => {
     const updated = reviewModuleWithFsrs(appState, moduleId, rating, { stage });
     if (!updated) return;
-    syncWeeklyReviewBlock(appState, currentWeekStart);
+    const syncRes = syncWeeklyReviewBlock(appState, currentWeekStart);
     commitChange(true);
+    notifyReviewSyncOutcome(syncRes);
     const dt = parseIsoDateLocal(updated.dueDate);
     const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : updated.dueDate;
     const stageLabel = REVIEW_STAGE_META[updated.stage]?.shortLabel || updated.stage;
@@ -222,22 +243,31 @@ const reviewsCtrl = createReviewsController({
   onRemoveModuleReview: (moduleId, stage) => {
     const removed = removeModuleFromFsrs(appState, moduleId, stage);
     if (!removed) return;
-    syncWeeklyReviewBlock(appState, currentWeekStart);
+    const syncRes = syncWeeklyReviewBlock(appState, currentWeekStart);
     commitChange(true);
+    notifyReviewSyncOutcome(syncRes);
     showToast('Etapa removida do ciclo de revisões.');
   },
   onUpdateReviewSchedule: (patch) => {
     const current = getReviewScheduleSettings(appState);
     if (!appState.settings) appState.settings = {};
     appState.settings.reviewSchedule = { ...current, ...patch };
+    let syncRes = null;
     if (patch.enabled === false) {
       // Keep user-edited blocks; remove untouched auto review blocks if disabled
       appState.blocks = appState.blocks.filter((b) => !(b.isReviewBlock && !b.userAdjusted));
     } else {
-      syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: Boolean(patch.enabled) });
+      syncRes = syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: Boolean(patch.enabled) });
     }
     commitChange(true);
-    showToast('Configuração de revisões FSRS atualizada.');
+    notifyReviewSyncOutcome(syncRes);
+    if (patch.pauseAprendendo === true) {
+      showToast('Revisões do Aprendendo pausadas — apenas Praticando (Lista 1 e Lista 2) ativo.');
+    } else if (patch.pauseAprendendo === false) {
+      showToast('Revisões do Aprendendo retomadas.');
+    } else {
+      showToast('Configuração de revisões FSRS atualizada.');
+    }
   },
   onForceSyncReviewBlock: () => {
     if (!appState.settings) appState.settings = {};
@@ -245,8 +275,9 @@ const reviewsCtrl = createReviewsController({
     if (!sched.enabled) {
       appState.settings.reviewSchedule = { ...sched, enabled: true };
     }
-    syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: true });
+    const syncRes = syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: true });
     commitChange(true);
+    notifyReviewSyncOutcome(syncRes);
     showToast('Bloco semanal de revisão atualizado na grade.');
   },
   onOpenGrid: () => {
@@ -361,8 +392,12 @@ function renderSidebar() {
 }
 
 function renderAll() {
-  if (appState && syncWeeklyReviewBlock(appState, currentWeekStart)) {
-    scheduleSave(appState, false);
+  if (appState) {
+    const syncRes = syncWeeklyReviewBlock(appState, currentWeekStart);
+    if (syncRes.changed) {
+      scheduleSave(appState, false);
+    }
+    notifyReviewSyncOutcome(syncRes);
   }
   weekRangeLabel.textContent = formatWeekRange(currentWeekStart);
   renderSidebar();

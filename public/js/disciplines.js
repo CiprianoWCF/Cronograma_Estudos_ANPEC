@@ -12,6 +12,7 @@ import {
   getItemProgress,
   getItemRef,
   getModuleReviewCard,
+  getReviewScheduleSettings,
   getSwatch,
   recordProgressDelta,
   setItemProgressField,
@@ -169,8 +170,10 @@ export function createDisciplinesController(deps) {
 
         const isOpen = Boolean(queryLower || statusFilter !== 'all' || expandedModuleIds.has(mod.id));
         const todayIso = getLocalTodayIso();
+        const { pauseAprendendo } = getReviewScheduleSettings(state);
         const revPills = [];
         for (const stg of REVIEW_STAGE_LIST) {
+          if (pauseAprendendo && stg === REVIEW_STAGES.APRENDENDO) continue;
           const card = getModuleReviewCard(state, mod.id, stg);
           if (!card || !card.dueDate) continue;
           const diff = diffDaysIso(todayIso, card.dueDate);

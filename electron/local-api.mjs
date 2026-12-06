@@ -497,6 +497,7 @@ function validateAndMergeSettings(currentSettings, patch) {
     'weeklyQuestionsGoal',
     'disciplineGoals',
     'studentName',
+    'reviewSchedule',
   ]);
   const patchKeys = Object.keys(patch).filter((k) => allowedKeys.has(k));
   if (patchKeys.length === 0) {
@@ -575,6 +576,48 @@ function validateAndMergeSettings(currentSettings, patch) {
       nextGoals[discId] = hours;
     }
     next.disciplineGoals = nextGoals;
+  }
+
+  if (patch.reviewSchedule !== undefined) {
+    if (!isPlainObject(patch.reviewSchedule)) {
+      throw new ApiError(400, 'Campo "reviewSchedule" deve ser um objeto.');
+    }
+    const rs = patch.reviewSchedule;
+    const prevRs = isPlainObject(next.reviewSchedule) ? { ...next.reviewSchedule } : {};
+    if (rs.enabled !== undefined) {
+      if (typeof rs.enabled !== 'boolean') {
+        throw new ApiError(400, 'Campo "reviewSchedule.enabled" deve ser booleano.');
+      }
+      prevRs.enabled = rs.enabled;
+    }
+    if (rs.pauseAprendendo !== undefined) {
+      if (typeof rs.pauseAprendendo !== 'boolean') {
+        throw new ApiError(400, 'Campo "reviewSchedule.pauseAprendendo" deve ser booleano.');
+      }
+      prevRs.pauseAprendendo = rs.pauseAprendendo;
+    }
+    if (rs.weekdayIndex !== undefined) {
+      if (
+        rs.weekdayIndex !== 'auto' &&
+        (!Number.isInteger(rs.weekdayIndex) || rs.weekdayIndex < 0 || rs.weekdayIndex > 4)
+      ) {
+        throw new ApiError(400, 'Campo "reviewSchedule.weekdayIndex" deve ser 0–4 ou "auto".');
+      }
+      prevRs.weekdayIndex = rs.weekdayIndex;
+    }
+    if (rs.shift !== undefined) {
+      if (rs.shift !== 'morning' && rs.shift !== 'afternoon') {
+        throw new ApiError(400, 'Campo "reviewSchedule.shift" deve ser "morning" ou "afternoon".');
+      }
+      prevRs.shift = rs.shift;
+    }
+    if (rs.retention !== undefined) {
+      if (typeof rs.retention !== 'number' || !Number.isFinite(rs.retention) || rs.retention < 0.8 || rs.retention > 0.97) {
+        throw new ApiError(400, 'Campo "reviewSchedule.retention" deve estar entre 0.8 e 0.97.');
+      }
+      prevRs.retention = rs.retention;
+    }
+    next.reviewSchedule = prevRs;
   }
 
   return next;
@@ -979,6 +1022,8 @@ export async function startLocalApi({
         reply(200, {
           todayIso: queue.todayIso,
           retention: queue.retention,
+          pauseAprendendo: queue.pauseAprendendo,
+          pausedAprendendoCount: queue.pausedAprendendoCount,
           stage: queue.activeStage,
           dueCount: queue.dueCount,
           totalScheduled: queue.totalScheduled,

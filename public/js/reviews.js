@@ -8,6 +8,7 @@ import {
   computeFsrsQueue,
   escapeHtml,
   getReviewScheduleSettings,
+  getWeekReviewConflicts,
 } from './state.js';
 
 const PAGE_SIZE = 10;
@@ -140,20 +141,29 @@ export function createReviewsController(deps) {
     const state = deps.getState();
     const sched = getReviewScheduleSettings(state);
     const queue = computeFsrsQueue(state, { stage: activeStage, disciplineId: activeDisciplineId });
+    const weekConflicts = deps.getWeekStart ? getWeekReviewConflicts(state, deps.getWeekStart()) : [];
 
     const stageTabMeta = STAGE_TABS.find((t) => t.id === activeStage) || STAGE_TABS[0];
+    const isAprendendoPausedView = sched.pauseAprendendo && activeStage === REVIEW_STAGES.APRENDENDO;
     const unschedCopy = getUnscheduledHeaderCopy(queue.unscheduledTargetStage);
 
     const dueNow = queue.dueNow;
-    const dueCardsHtml =
-      dueNow.length === 0
+    const dueCardsHtml = isAprendendoPausedView
+      ? `<div class="empty-state">As revisões do <strong>Aprendendo</strong> estão pausadas${
+          queue.pausedAprendendoCount > 0
+            ? ` (${queue.pausedAprendendoCount} ${queue.pausedAprendendoCount === 1 ? 'módulo preservado' : 'módulos preservados'})`
+            : ''
+        }. O cronograma está focado apenas em <strong>Praticando (Lista 1 e Lista 2)</strong>.<div style="margin-top:10px"><button type="button" class="ghost-btn" data-toggle-pause-aprendendo="false">Retomar revisões do Aprendendo</button></div></div>`
+      : dueNow.length === 0
         ? `<div class="empty-state">${
             queue.totalScheduled === 0
               ? activeStage === REVIEW_STAGES.PRATICANDO_L1
                 ? 'Nenhuma Lista 1 está no ciclo de revisões ainda. Quando chegar no Praticando, conclua a Lista 1 em <strong>Conteúdo</strong> ou informe sua dificuldade abaixo.'
                 : activeStage === REVIEW_STAGES.PRATICANDO_L2
                   ? 'Nenhuma Lista 2 está no ciclo de revisões ainda. Ative abaixo quando avançar para as Listas 2.'
-                  : 'Nenhum módulo entrou no ciclo de revisões ainda. Conclua a parte <strong>Aprendendo</strong> em Conteúdo (sem precisar das listas do Praticando) ou escolha a dificuldade geral abaixo.'
+                  : sched.pauseAprendendo
+                    ? 'As revisões do Aprendendo estão pausadas. Conclua uma <strong>Lista 1</strong> ou <strong>Lista 2</strong> em Conteúdo ou agende abaixo para começar no Praticando.'
+                    : 'Nenhum módulo entrou no ciclo de revisões ainda. Conclua a parte <strong>Aprendendo</strong> em Conteúdo (sem precisar das listas do Praticando) ou escolha a dificuldade geral abaixo.'
               : 'Todas as revisões de hoje neste recorte estão em dia. Confira as próximas datas abaixo ou na Grade semanal.'
           }</div>`
         : dueNow
@@ -388,11 +398,13 @@ export function createReviewsController(deps) {
 
     const stageTabsHtml = STAGE_TABS.map((tab) => {
       const isActive = activeStage === tab.id;
+      const isPausedTab = sched.pauseAprendendo && tab.id === REVIEW_STAGES.APRENDENDO;
       const dueCount = queue.dueByStage[tab.id] || 0;
       const schedCount = queue.scheduledByStage[tab.id] || 0;
-      const badgeText = dueCount > 0 ? String(dueCount) : String(schedCount);
-      const badgeTitle =
-        dueCount > 0
+      const badgeText = isPausedTab ? 'Pausado' : dueCount > 0 ? String(dueCount) : String(schedCount);
+      const badgeTitle = isPausedTab
+        ? 'Revisões do Aprendendo pausadas'
+        : dueCount > 0
           ? `${dueCount} pendente(s) hoje`
           : `${schedCount} agendado(s) no ciclo`;
       return `
@@ -400,7 +412,7 @@ export function createReviewsController(deps) {
           type="button"
           role="tab"
           aria-selected="${isActive}"
-          class="phase-scope-btn ${isActive ? 'is-active' : ''}"
+          class="phase-scope-btn ${isActive ? 'is-active' : ''} ${isPausedTab ? 'is-paused-tab' : ''}"
           data-rev-stage="${tab.id}"
           title="${badgeTitle}"
         >
@@ -429,10 +441,48 @@ export function createReviewsController(deps) {
         : `<span class="kpi-denom">/${queue.totalByStage[activeStage]}</span>`;
     const activeStageKpiSub =
       activeStage === 'all'
-        ? `${queue.scheduledByStage.aprendendo} Aprend. · ${queue.scheduledByStage.praticando_l1} L1 · ${queue.scheduledByStage.praticando_l2} L2`
-        : queue.totalScheduled > 0
-          ? `Retenção média estimada: ${queue.avgRetentionPct}%`
-          : 'Agende módulos abaixo';
+        ? sched.pauseAprendendo
+          ? `Aprendendo pausado · ${queue.scheduledByStage.praticando_l1} L1 · ${queue.scheduledByStage.praticando_l2} L2`
+          : `${queue.scheduledByStage.aprendendo} Aprend. · ${queue.scheduledByStage.praticando_l1} L1 · ${queue.scheduledByStage.praticando_l2} L2`
+        : isAprendendoPausedView
+          ? 'Pausado — foco em Praticando'
+          : queue.totalScheduled > 0
+            ? `Retenção média estimada: ${queue.avgRetentionPct}%`
+            : 'Agende módulos abaixo';
+
+    const pausedBannerHtml = sched.pauseAprendendo
+      ? `
+        <div class="fsrs-alert-banner is-info" role="status">
+          <div class="fsrs-alert-text">
+            <strong>Revisões do Aprendendo pausadas:</strong> apenas <strong>Praticando (Lista 1 e Lista 2)</strong> está ativo no cronograma${
+              queue.pausedAprendendoCount > 0
+                ? ` (${queue.pausedAprendendoCount} ${queue.pausedAprendendoCount === 1 ? 'módulo do Aprendendo preservado' : 'módulos do Aprendendo preservados'})`
+                : ''
+            }.
+          </div>
+          <button type="button" class="ghost-btn fsrs-alert-btn" data-toggle-pause-aprendendo="false">Retomar Aprendendo</button>
+        </div>
+      `
+      : '';
+
+    const conflictBannerHtml =
+      weekConflicts.length > 0
+        ? `
+          <div class="fsrs-alert-banner is-warning" role="alert">
+            <div class="fsrs-alert-text">
+              <strong>Conflito de horário na grade:</strong> ${weekConflicts
+                .map((c) => `“${escapeHtml(c.blockTitle)}” (${escapeHtml(c.blockRange)}) colide com a revisão (${escapeHtml(c.reviewRange)}) e a próxima faixa já está ocupada`)
+                .join('; ')}. Ajuste manualmente na Grade semanal.
+            </div>
+            <button type="button" class="ghost-btn fsrs-alert-btn" id="fsrs-conflict-goto-grid-btn">Ajustar na grade</button>
+          </div>
+        `
+        : '';
+
+    const stageHintText =
+      sched.pauseAprendendo && activeStage === 'all'
+        ? 'Modo avançado: revisões do Aprendendo pausadas — apenas Praticando (Lista 1 e Lista 2) ativo.'
+        : stageTabMeta.hint;
 
     container.innerHTML = `
       <!-- Stage Scope Switcher (Aprendendo → Lista 1 → Lista 2) -->
@@ -441,7 +491,17 @@ export function createReviewsController(deps) {
           <div class="phase-scope-segmented" role="tablist" aria-label="Filtrar revisões por etapa do módulo">
             ${stageTabsHtml}
           </div>
-          <span class="phase-scope-hint">${escapeHtml(stageTabMeta.hint)}</span>
+          <span class="phase-scope-hint">${escapeHtml(stageHintText)}</span>
+          ${
+            sched.pauseAprendendo
+              ? ''
+              : `<button
+                  type="button"
+                  class="ghost-btn fsrs-pause-btn"
+                  data-toggle-pause-aprendendo="true"
+                  title="Interromper todas as revisões do Aprendendo e manter apenas Praticando (Lista 1 e Lista 2)"
+                >Pausar Aprendendo</button>`
+          }
         </div>
 
         <div class="fsrs-disc-filter-bar">
@@ -451,6 +511,9 @@ export function createReviewsController(deps) {
           </div>
         </div>
       </div>
+
+      ${pausedBannerHtml}
+      ${conflictBannerHtml}
 
       <!-- KPIs -->
       <div class="kpi-grid">
@@ -542,16 +605,22 @@ export function createReviewsController(deps) {
       </section>
 
       <!-- Unscheduled Modules for Current Stage -->
-      <section class="analytics-panel">
-        <div class="fsrs-section-head">
-          <div>
-            <h2>${escapeHtml(unschedCopy.title)} (${unscheduled.length} disponíveis)</h2>
-            <p class="chart-sub">${escapeHtml(unschedCopy.subtitle)}</p>
-          </div>
-        </div>
-        ${unscheduledHtml}
-        ${unschedPaginationHtml}
-      </section>
+      ${
+        isAprendendoPausedView
+          ? ''
+          : `
+            <section class="analytics-panel">
+              <div class="fsrs-section-head">
+                <div>
+                  <h2>${escapeHtml(unschedCopy.title)} (${unscheduled.length} disponíveis)</h2>
+                  <p class="chart-sub">${escapeHtml(unschedCopy.subtitle)}</p>
+                </div>
+              </div>
+              ${unscheduledHtml}
+              ${unschedPaginationHtml}
+            </section>
+          `
+      }
     `;
 
     enhanceAllPopups(container);
@@ -649,6 +718,17 @@ export function createReviewsController(deps) {
 
     document.getElementById('fsrs-open-grid-btn')?.addEventListener('click', () => {
       deps.onOpenGrid();
+    });
+
+    document.getElementById('fsrs-conflict-goto-grid-btn')?.addEventListener('click', () => {
+      deps.onOpenGrid();
+    });
+
+    container.querySelectorAll('[data-toggle-pause-aprendendo]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextPaused = btn.dataset.togglePauseAprendendo === 'true';
+        deps.onUpdateReviewSchedule({ pauseAprendendo: nextPaused });
+      });
     });
   }
 

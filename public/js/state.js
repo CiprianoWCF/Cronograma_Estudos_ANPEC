@@ -23,6 +23,7 @@ export const DEFAULT_REVIEW_SCHEDULE = Object.freeze({
   weekdayIndex: 4, // 0=Seg .. 4=Sex, or 'auto' (dia útil com mais revisões)
   shift: 'afternoon', // 'morning' (08:00–12:00) | 'afternoon' (14:00–18:00)
   retention: 0.9,
+  pauseAprendendo: false,
 });
 
 export const COLOR_PALETTE = {
@@ -670,7 +671,11 @@ export function getReviewScheduleSettings(state) {
     Number.isFinite(Number(raw.retention)) && Number(raw.retention) >= 0.8 && Number(raw.retention) <= 0.97
       ? Number(raw.retention)
       : DEFAULT_REVIEW_SCHEDULE.retention;
-  return { enabled, weekdayIndex, shift, retention };
+  const pauseAprendendo =
+    raw.pauseAprendendo !== undefined
+      ? Boolean(raw.pauseAprendendo)
+      : DEFAULT_REVIEW_SCHEDULE.pauseAprendendo;
+  return { enabled, weekdayIndex, shift, retention, pauseAprendendo };
 }
 
 export const REVIEW_STAGES = Object.freeze({
@@ -829,7 +834,10 @@ export function ensureModuleStageFsrsOnProgress(
   const stats = getModuleStageStats(state, ref.mod, normStage, strategy);
   if (!stats.isComplete) return null;
 
-  const { retention } = getReviewScheduleSettings(state);
+  const { retention, pauseAprendendo } = getReviewScheduleSettings(state);
+  if (normStage === REVIEW_STAGES.APRENDENDO && pauseAprendendo) {
+    return null;
+  }
   const initial = createInitialFsrsCard({
     todayIso,
     retention,
@@ -895,12 +903,16 @@ export function computeFsrsQueue(
   { stage = 'all', disciplineId = 'all', todayIso = getLocalTodayIso() } = {},
 ) {
   const strategy = state?.settings?.strategy || 'extensivo';
-  const { retention } = getReviewScheduleSettings(state);
+  const { retention, pauseAprendendo } = getReviewScheduleSettings(state);
   const questionLogs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
   const activeStageFilter = stage === 'all' ? 'all' : normalizeReviewStage(stage) || 'all';
-  // On 'all' or 'aprendendo', unscheduled list only offers 'aprendendo' so Praticando L1/L2 stay out of the way until reached
+  // On 'all': offer 'aprendendo' normally, or 'praticando_l1' automatically when Aprendendo reviews are paused
   const unscheduledTargetStage =
-    activeStageFilter === 'all' ? REVIEW_STAGES.APRENDENDO : activeStageFilter;
+    activeStageFilter === 'all'
+      ? pauseAprendendo
+        ? REVIEW_STAGES.PRATICANDO_L1
+        : REVIEW_STAGES.APRENDENDO
+      : activeStageFilter;
 
   // Count difficult & medium questions per module and phase for lightweight context
   const moduleDiffCounts = new Map();
@@ -926,6 +938,7 @@ export function computeFsrsQueue(
   const dueByDiscipline = { all: 0 };
   let totalScheduled = 0;
   let retrievabilitySum = 0;
+  let pausedAprendendoCount = 0;
 
   for (const disc of ANPEC_DISCIPLINES) {
     dueByDiscipline[disc.id] = 0;
@@ -946,12 +959,20 @@ export function computeFsrsQueue(
       for (const stg of REVIEW_STAGE_LIST) {
         if (!moduleHasReviewStage(mod, stg)) continue;
         totalByStage[stg] += 1;
-        totalByStage.all += 1;
+        if (!(pauseAprendendo && stg === REVIEW_STAGES.APRENDENDO)) {
+          totalByStage.all += 1;
+        }
 
         const stats = stageStatsMap[stg];
         const storedSrs = getModuleReviewCard(state, mod.id, stg);
         const hasStoredSrs = Boolean(storedSrs);
         const shouldTrack = stageTrackedMap[stg];
+
+        // When Aprendendo reviews are paused, preserve cards silently and exclude from active queue/calendar
+        if (pauseAprendendo && stg === REVIEW_STAGES.APRENDENDO) {
+          if (shouldTrack) pausedAprendendoCount += 1;
+          continue;
+        }
         const qPhase = stg === REVIEW_STAGES.APRENDENDO ? 'aprendendo' : 'praticando';
         const diffCounts = moduleDiffCounts.get(`${disc.id}:${mod.id}:${qPhase}`) || { hard: 0, medium: 0 };
         const previews = previewFsrsRatings(hasStoredSrs ? storedSrs : null, { todayIso, retention });
@@ -1073,9 +1094,11 @@ export function computeFsrsQueue(
   return {
     todayIso,
     retention,
+    pauseAprendendo,
+    pausedAprendendoCount,
     activeStage: activeStageFilter,
     unscheduledTargetStage,
-    totalInScope: activeStageFilter === 'all' ? totalByStage.aprendendo : totalByStage[activeStageFilter],
+    totalInScope: activeStageFilter === 'all' ? totalByStage.all : totalByStage[activeStageFilter],
     totalScheduled,
     avgRetentionPct: totalScheduled > 0 ? Math.round((retrievabilitySum / totalScheduled) * 100) : 100,
     dueCount: overdue.length + today.length,
@@ -1094,26 +1117,60 @@ export function computeFsrsQueue(
   };
 }
 
+export function getWeekReviewConflicts(state, weekStartDate) {
+  if (!state || !Array.isArray(state.blocks)) return [];
+  const weekDays = getWeekDays(weekStartDate);
+  const weekSet = new Set(weekDays.map((d) => d.iso));
+  const reviewBlocks = state.blocks.filter((b) => b.isReviewBlock && weekSet.has(b.date));
+  if (reviewBlocks.length === 0) return [];
+
+  const conflicts = [];
+  for (const rev of reviewBlocks) {
+    const overlapping = state.blocks.filter(
+      (b) =>
+        b.id !== rev.id &&
+        b.date === rev.date &&
+        b.startSlot < rev.endSlot &&
+        b.endSlot > rev.startSlot,
+    );
+    for (const blk of overlapping) {
+      conflicts.push({
+        blockId: blk.id,
+        blockTitle: blk.title || 'Bloco agendado',
+        date: blk.date,
+        blockRange: `${slotToTime(blk.startSlot)}–${slotToTime(blk.endSlot)}`,
+        reviewBlockId: rev.id,
+        reviewRange: `${slotToTime(rev.startSlot)}–${slotToTime(rev.endSlot)}`,
+      });
+    }
+  }
+  return conflicts;
+}
+
 /**
  * Ensures each current/future week has a dedicated half-workday (4h) Review block
- * on the weekly grid, linked to that week's due FSRS modules, while NEVER overriding
- * manual user positioning/edits or recreating a block the user explicitly deleted.
+ * on the weekly grid, linked to that week's due FSRS modules.
+ * The review block takes priority over the user's configured review time window:
+ * any overlapping block is moved to the immediately following time window if free;
+ * if that next window is already occupied (or exceeds endHour), both blocks remain
+ * intact and a conflict is returned so the user is alerted to adjust manually.
  */
 export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = false } = {}) {
-  if (!state || !Array.isArray(state.blocks)) return false;
+  const emptyResult = { changed: false, shifted: [], conflicts: [] };
+  if (!state || !Array.isArray(state.blocks)) return emptyResult;
   const sched = getReviewScheduleSettings(state);
   const weekDays = getWeekDays(weekStartDate);
   const weekIso = weekDays[0].iso;
   const weekEndIso = weekDays[6].iso;
   const todayIso = getLocalTodayIso();
 
-  if (!sched.enabled) return false;
-  if (weekEndIso < todayIso) return false;
+  if (!sched.enabled) return emptyResult;
+  if (weekEndIso < todayIso) return emptyResult;
 
   const dismissed = Array.isArray(state.settings?.dismissedReviewWeeks)
     ? state.settings.dismissedReviewWeeks
     : [];
-  if (!forceRecreate && dismissed.includes(weekIso)) return false;
+  if (!forceRecreate && dismissed.includes(weekIso)) return emptyResult;
 
   const blockId = `blk-rev-${weekIso}`;
   const weekSet = new Set(weekDays.map((d) => d.iso));
@@ -1153,22 +1210,22 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
   const autoNotes =
     weekReviews.length > 0
       ? `Meio período reservado para revisão FSRS (${breakdownParts.join(' · ')} na semana). Arraste ou edite para ajustar ao seu horário.`
-      : 'Meio período reservado para revisões de módulos (FSRS). Comece pela etapa Aprendendo (sem listas do Praticando) e adicione Lista 1 e Lista 2 quando chegar nessas etapas.';
+      : sched.pauseAprendendo
+        ? 'Meio período reservado para revisões de Praticando (Lista 1 e Lista 2). Revisões do Aprendendo estão pausadas.'
+        : 'Meio período reservado para revisões de módulos (FSRS). Comece pela etapa Aprendendo (sem listas do Praticando) e adicione Lista 1 e Lista 2 quando chegar nessas etapas.';
 
   const existing = state.blocks.find((b) => b.id === blockId || (b.isReviewBlock && weekSet.has(b.date)));
 
   if (existing) {
     let changed = false;
+    let shifted = [];
+    let conflicts = [];
+
     if (!existing.userAdjusted) {
-      // Only update date/shift automatically if user hasn't manually moved/edited this block
       const targetDayIdx = resolvePreferredReviewWeekday(sched, weekDays, queue.byDate);
       const targetDate = weekDays[targetDayIdx].iso;
-      const { startSlot, endSlot } = resolveNonOverlappingReviewSlots(
-        state.blocks,
-        targetDate,
-        sched.shift,
-        existing.id,
-      );
+      const { startSlot, endSlot } = getPreferredReviewSlots(sched.shift);
+
       if (existing.date !== targetDate || existing.startSlot !== startSlot || existing.endSlot !== endSlot) {
         existing.date = targetDate;
         existing.startSlot = startSlot;
@@ -1185,15 +1242,23 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
           changed = true;
         }
       }
+
+      const resolution = displaceOverlappingBlocksForReview(state, existing);
+      shifted = resolution.shifted;
+      conflicts = resolution.conflicts;
+      if (shifted.length > 0) changed = true;
+    } else {
+      conflicts = getWeekReviewConflicts(state, weekStartDate);
     }
-    return changed;
+
+    return { changed, shifted, conflicts };
   }
 
   const targetDayIdx = resolvePreferredReviewWeekday(sched, weekDays, queue.byDate);
   const targetDate = weekDays[targetDayIdx].iso;
-  const { startSlot, endSlot } = resolveNonOverlappingReviewSlots(state.blocks, targetDate, sched.shift, null);
+  const { startSlot, endSlot } = getPreferredReviewSlots(sched.shift);
 
-  state.blocks.push({
+  const createdBlock = {
     id: blockId,
     kind: 'study',
     isReviewBlock: true,
@@ -1205,12 +1270,19 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
     notes: autoNotes,
     actualMinutes: 0,
     entries: autoEntries,
-  });
+  };
+  state.blocks.push(createdBlock);
+
+  const resolution = displaceOverlappingBlocksForReview(state, createdBlock);
 
   if (forceRecreate && Array.isArray(state.settings?.dismissedReviewWeeks)) {
     state.settings.dismissedReviewWeeks = state.settings.dismissedReviewWeeks.filter((w) => w !== weekIso);
   }
-  return true;
+  return {
+    changed: true,
+    shifted: resolution.shifted,
+    conflicts: resolution.conflicts,
+  };
 }
 
 function resolvePreferredReviewWeekday(sched, weekDays, byDate) {
@@ -1229,15 +1301,68 @@ function resolvePreferredReviewWeekday(sched, weekDays, byDate) {
   return Math.max(0, Math.min(4, Number(sched.weekdayIndex ?? 4)));
 }
 
-function resolveNonOverlappingReviewSlots(blocks, dateIso, preferredShift, ignoreBlockId) {
-  const morning = { startSlot: 32, endSlot: 48 }; // 08:00–12:00 (4h)
-  const afternoon = { startSlot: 56, endSlot: 72 }; // 14:00–18:00 (4h)
-  const candidates = preferredShift === 'morning' ? [morning, afternoon] : [afternoon, morning];
-
-  const dayBlocks = blocks.filter((b) => b.date === dateIso && b.id !== ignoreBlockId);
-  for (const cand of candidates) {
-    const overlaps = dayBlocks.some((b) => b.startSlot < cand.endSlot && b.endSlot > cand.startSlot);
-    if (!overlaps) return cand;
+function getPreferredReviewSlots(preferredShift) {
+  if (preferredShift === 'morning') {
+    return { startSlot: 32, endSlot: 48 }; // 08:00–12:00 (4h)
   }
-  return candidates[0];
+  return { startSlot: 56, endSlot: 72 }; // 14:00–18:00 (4h)
+}
+
+function displaceOverlappingBlocksForReview(state, reviewBlock) {
+  const maxSlot = Math.min(96, Math.max(4, Number(state.settings?.endHour ?? 23) * 4));
+  const overlapping = state.blocks
+    .filter(
+      (b) =>
+        b.id !== reviewBlock.id &&
+        b.date === reviewBlock.date &&
+        b.startSlot < reviewBlock.endSlot &&
+        b.endSlot > reviewBlock.startSlot,
+    )
+    .sort((a, b) => a.startSlot - b.startSlot);
+
+  const shifted = [];
+  const conflicts = [];
+  let nextCursor = reviewBlock.endSlot;
+
+  for (const blk of overlapping) {
+    const duration = Math.max(1, blk.endSlot - blk.startSlot);
+    const nextStart = nextCursor;
+    const nextEnd = nextStart + duration;
+    const fitsInDay = nextEnd <= maxSlot;
+    const blockedInNextSlot =
+      !fitsInDay ||
+      state.blocks.some(
+        (other) =>
+          other.id !== blk.id &&
+          other.date === reviewBlock.date &&
+          other.startSlot < nextEnd &&
+          other.endSlot > nextStart,
+      );
+
+    if (!blockedInNextSlot) {
+      const fromRange = `${slotToTime(blk.startSlot)}–${slotToTime(blk.endSlot)}`;
+      const toRange = `${slotToTime(nextStart)}–${slotToTime(nextEnd)}`;
+      blk.startSlot = nextStart;
+      blk.endSlot = nextEnd;
+      nextCursor = nextEnd;
+      shifted.push({
+        blockId: blk.id,
+        blockTitle: blk.title || 'Bloco agendado',
+        date: blk.date,
+        fromRange,
+        toRange,
+      });
+    } else {
+      conflicts.push({
+        blockId: blk.id,
+        blockTitle: blk.title || 'Bloco agendado',
+        date: blk.date,
+        blockRange: `${slotToTime(blk.startSlot)}–${slotToTime(blk.endSlot)}`,
+        reviewBlockId: reviewBlock.id,
+        reviewRange: `${slotToTime(reviewBlock.startSlot)}–${slotToTime(reviewBlock.endSlot)}`,
+      });
+    }
+  }
+
+  return { shifted, conflicts };
 }

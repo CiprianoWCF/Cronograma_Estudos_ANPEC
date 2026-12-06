@@ -9,6 +9,7 @@ import {
   getModuleById,
   getSwatch,
   getWeekDays,
+  getWeekReviewConflicts,
   layoutDayBlocks,
   slotToTime,
   toISODate,
@@ -522,7 +523,35 @@ export function renderWeeklyGrid(container, ctx) {
     })
     .join('');
 
+  const weekConflicts = getWeekReviewConflicts(state, weekStart);
+  const conflictBannerHtml =
+    weekConflicts.length > 0
+      ? `
+        <div class="grid-conflict-banner" role="alert">
+          <div class="grid-conflict-text">
+            <strong>Conflito com a Revisão FSRS:</strong>
+            ${weekConflicts
+              .map(
+                (c) =>
+                  `“${escapeHtml(c.blockTitle)}” (${escapeHtml(c.blockRange)}) colide com a revisão (${escapeHtml(c.reviewRange)}) e a próxima faixa já está ocupada. Ajuste manualmente.`,
+              )
+              .join(' · ')}
+          </div>
+          <div class="grid-conflict-actions">
+            ${weekConflicts
+              .slice(0, 2)
+              .map(
+                (c) =>
+                  `<button type="button" class="ghost-btn grid-conflict-btn" data-edit-conflict-block="${escapeHtml(c.blockId)}">Ajustar “${escapeHtml(c.blockTitle)}”</button>`,
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
   container.innerHTML = `
+    ${conflictBannerHtml}
     <div class="week-grid-header">
       <div class="gutter-corner">15m</div>
       ${headerCellsHtml}
@@ -541,6 +570,15 @@ export function renderWeeklyGrid(container, ctx) {
       e.stopPropagation();
       if (typeof onOpenReviews === 'function') {
         onOpenReviews(btn.dataset.openReviewsDate);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-edit-conflict-block]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof onEditBlock === 'function') {
+        onEditBlock(btn.dataset.editConflictBlock);
       }
     });
   });
