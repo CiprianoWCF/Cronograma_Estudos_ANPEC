@@ -1,4 +1,5 @@
 import {
+  renderDifficultyDonutSvg,
   renderDisciplineProgressSvg,
   renderEvolutionSvg,
   renderPriorityBreakdownMarkup,
@@ -320,16 +321,33 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
                         </div>
                         <button type="button" class="mini-link-btn goto-content-btn" data-disc-id="${escapeHtml(m.disc.id)}" data-mod-id="${escapeHtml(m.mod.id)}">Abrir módulo</button>
                       </div>
-                      <div class="diff-stacked-track is-compact">
-                        <div class="diff-seg is-dificil" style="width:${m.dificilPct}%"></div>
-                        <div class="diff-seg is-media" style="width:${m.mediaPct}%"></div>
-                        <div class="diff-seg is-facil" style="width:${m.facilPct}%"></div>
-                      </div>
-                      <div class="hard-module-counts tabular">
-                        <span class="is-diff-dificil">${m.dificil} difíceis</span>
-                        <span class="is-diff-media">${m.media} médias</span>
-                        <span class="is-diff-facil">${m.facil} fáceis</span>
-                        <span class="tabular-muted">(${m.aprendendoCount} apr. · ${m.praticandoCount} prat.)</span>
+                      <div class="hard-module-body">
+                        ${renderDifficultyDonutSvg({
+                          dificil: m.dificil,
+                          media: m.media,
+                          facil: m.facil,
+                          total: m.total,
+                          centerValue: `${m.dificilPct}%`,
+                          centerSub: 'dif.',
+                          centerAccent: m.dificil > 0,
+                          className: 'hard-module-donut-svg',
+                          ariaLabel: `${m.mod.name}: ${m.dificil} difíceis, ${m.media} médias, ${m.facil} fáceis`,
+                        })}
+                        <div class="hard-module-stats tabular">
+                          <div class="hard-module-stat-line">
+                            <span class="diff-pie-stat-label"><span class="diff-legend-dot is-dificil"></span>Difíceis</span>
+                            <span class="is-diff-dificil">${m.dificil} (${m.dificilPct}%)</span>
+                          </div>
+                          <div class="hard-module-stat-line">
+                            <span class="diff-pie-stat-label"><span class="diff-legend-dot is-media"></span>Médias</span>
+                            <span class="is-diff-media">${m.media} (${m.mediaPct}%)</span>
+                          </div>
+                          <div class="hard-module-stat-line">
+                            <span class="diff-pie-stat-label"><span class="diff-legend-dot is-facil"></span>Fáceis</span>
+                            <span class="is-diff-facil">${m.facil} (${m.facilPct}%)</span>
+                          </div>
+                          <div class="hard-module-phase-meta tabular-muted">${m.aprendendoCount} apr. · ${m.praticandoCount} prat.</div>
+                        </div>
                       </div>
                       ${
                         m.hardRefs.length > 0

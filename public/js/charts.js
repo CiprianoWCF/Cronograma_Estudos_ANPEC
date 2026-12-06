@@ -276,36 +276,115 @@ export function renderEvolutionSvg(evolutionData, { phase = 'aprendendo', mode =
   `;
 }
 
+const DIFFICULTY_SLICES_META = [
+  { key: 'dificil', label: 'Difíceis', color: '#FF383C' },
+  { key: 'media', label: 'Médias', color: '#FF8D28' },
+  { key: 'facil', label: 'Fáceis', color: '#34C759' },
+];
+
+export function renderDifficultyDonutSvg({
+  dificil = 0,
+  media = 0,
+  facil = 0,
+  total = 0,
+  centerValue = '0',
+  centerSub = 'sem dados',
+  centerAccent = false,
+  className = 'diff-donut-svg',
+  ariaLabel = 'Distribuição de dificuldade',
+} = {}) {
+  const cx = 64;
+  const cy = 64;
+  const rOuter = 54;
+  const rInner = 34;
+
+  const slices = [
+    { ...DIFFICULTY_SLICES_META[0], count: Number(dificil || 0) },
+    { ...DIFFICULTY_SLICES_META[1], count: Number(media || 0) },
+    { ...DIFFICULTY_SLICES_META[2], count: Number(facil || 0) },
+  ];
+  const activeSlices = slices.filter((s) => s.count > 0);
+  const sum = total > 0 ? total : activeSlices.reduce((acc, s) => acc + s.count, 0);
+
+  let shapesHtml = '';
+  if (sum <= 0 || activeSlices.length === 0) {
+    shapesHtml = `<circle cx="${cx}" cy="${cy}" r="${(rOuter + rInner) / 2}" fill="none" stroke="rgba(0, 0, 0, 0.06)" stroke-width="${rOuter - rInner}" />`;
+  } else if (activeSlices.length === 1) {
+    const only = activeSlices[0];
+    shapesHtml = `
+      <circle cx="${cx}" cy="${cy}" r="${(rOuter + rInner) / 2}" fill="none" stroke="${only.color}" stroke-width="${rOuter - rInner}">
+        <title>${only.label}: ${only.count} (100%)</title>
+      </circle>
+    `;
+  } else {
+    let angle = 0;
+    shapesHtml = activeSlices
+      .map((s) => {
+        const sweep = (s.count / sum) * 360;
+        const start = angle;
+        const end = angle + sweep;
+        angle = end;
+        const pct = Math.round((s.count / sum) * 100);
+        const d = describeDonutArc(cx, cy, rOuter, rInner, start, end);
+        return `
+          <path d="${d}" fill="${s.color}" stroke="#FFFFFF" stroke-width="2">
+            <title>${s.label}: ${s.count} (${pct}%)</title>
+          </path>
+        `;
+      })
+      .join('');
+  }
+
+  return `
+    <svg class="${className}" viewBox="0 0 128 128" role="img" aria-label="${escapeHtml(ariaLabel)}">
+      ${shapesHtml}
+      <text x="${cx}" y="${cy - 1}" text-anchor="middle" class="diff-donut-value ${centerAccent ? 'is-accent-danger' : ''}">${escapeHtml(String(centerValue))}</text>
+      <text x="${cx}" y="${cy + 13}" text-anchor="middle" class="diff-donut-sub">${escapeHtml(String(centerSub))}</text>
+    </svg>
+  `;
+}
+
 export function renderQuestionDifficultyChartMarkup(diffMetrics) {
-  const rowsHtml = diffMetrics.byDiscipline
+  const cardsHtml = diffMetrics.byDiscipline
     .map((item) => {
-      const fPct = item.facilPct;
-      const mPct = item.mediaPct;
-      const dPct = item.dificilPct;
       const countsLabel =
         item.total > 0
-          ? `${item.dificil} dif. · ${item.media} méd. · ${item.facil} fác. (${item.total})`
+          ? `${item.dificil} difíceis, ${item.media} médias, ${item.facil} fáceis (${item.total} no total)`
           : 'Sem registros';
 
+      const donutSvg = renderDifficultyDonutSvg({
+        dificil: item.dificil,
+        media: item.media,
+        facil: item.facil,
+        total: item.total,
+        centerValue: item.total > 0 ? String(item.total) : '0',
+        centerSub: item.total === 1 ? 'questão' : item.total > 1 ? 'questões' : 'sem dados',
+        className: 'diff-donut-svg',
+        ariaLabel: `${item.disc.name}: ${countsLabel}`,
+      });
+
       return `
-        <div class="diff-chart-row">
-          <div class="diff-chart-head">
-            <span class="diff-chart-name">
-              <span class="disc-swatch" style="background:${item.color}"></span>
-              ${escapeHtml(item.disc.name)}
-            </span>
-            <span class="diff-chart-counts tabular-muted">${countsLabel}</span>
+        <div class="diff-pie-card">
+          <div class="diff-pie-head">
+            <span class="disc-swatch" style="background:${item.color}"></span>
+            <span class="diff-pie-title">${escapeHtml(item.disc.name)}</span>
           </div>
-          <div class="diff-stacked-track" role="img" aria-label="${escapeHtml(item.disc.name)}: ${countsLabel}">
-            ${
-              item.total > 0
-                ? `
-                  <div class="diff-seg is-dificil" style="width:${dPct}%" title="Difíceis: ${item.dificil} (${dPct}%)"></div>
-                  <div class="diff-seg is-media" style="width:${mPct}%" title="Médias: ${item.media} (${mPct}%)"></div>
-                  <div class="diff-seg is-facil" style="width:${fPct}%" title="Fáceis: ${item.facil} (${fPct}%)"></div>
-                `
-                : '<div class="diff-seg is-empty" style="width:100%"></div>'
-            }
+          <div class="diff-pie-visual">
+            ${donutSvg}
+          </div>
+          <div class="diff-pie-stats tabular">
+            <div class="diff-pie-stat-row">
+              <span class="diff-pie-stat-label"><span class="diff-legend-dot is-dificil"></span>Difíceis</span>
+              <span class="diff-pie-stat-val">${item.dificil} <strong>(${item.dificilPct}%)</strong></span>
+            </div>
+            <div class="diff-pie-stat-row">
+              <span class="diff-pie-stat-label"><span class="diff-legend-dot is-media"></span>Médias</span>
+              <span class="diff-pie-stat-val">${item.media} <strong>(${item.mediaPct}%)</strong></span>
+            </div>
+            <div class="diff-pie-stat-row">
+              <span class="diff-pie-stat-label"><span class="diff-legend-dot is-facil"></span>Fáceis</span>
+              <span class="diff-pie-stat-val">${item.facil} <strong>(${item.facilPct}%)</strong></span>
+            </div>
           </div>
         </div>
       `;
@@ -313,7 +392,7 @@ export function renderQuestionDifficultyChartMarkup(diffMetrics) {
     .join('');
 
   return `
-    <div class="diff-chart-list">${rowsHtml}</div>
+    <div class="diff-pies-grid">${cardsHtml}</div>
     <div class="diff-chart-legend">
       <span class="diff-legend-item"><span class="diff-legend-dot is-dificil"></span>Difícil</span>
       <span class="diff-legend-item"><span class="diff-legend-dot is-media"></span>Média</span>
