@@ -1279,10 +1279,34 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
       conflicts = resolution.conflicts;
       if (shifted.length > 0) changed = true;
     } else {
+      // Manual adjustment (Item 6): preserve user's chosen date, time, and custom notes,
+      // while still refreshing the week's module entries when due reviews exist (Item 3).
+      const existingHasEntries = Array.isArray(existing.entries) && existing.entries.length > 0;
+      if (autoEntries.length > 0 && JSON.stringify(existing.entries || []) !== JSON.stringify(autoEntries)) {
+        existing.entries = autoEntries;
+        changed = true;
+      }
+      if (!existing.notes || existing.notes.startsWith('Meio período reservado para revisão')) {
+        if ((autoEntries.length > 0 || !existingHasEntries) && existing.notes !== autoNotes) {
+          existing.notes = autoNotes;
+          changed = true;
+        }
+      }
       conflicts = getWeekReviewConflicts(state, weekStartDate);
     }
 
     return { changed, shifted, conflicts };
+  }
+
+  // Item 4: Only create a weekly review block when at least 1 review is due in this week
+  if (weekReviews.length === 0) {
+    let clearedDismissal = false;
+    if (forceRecreate && Array.isArray(state.settings?.dismissedReviewWeeks)) {
+      const beforeLen = state.settings.dismissedReviewWeeks.length;
+      state.settings.dismissedReviewWeeks = state.settings.dismissedReviewWeeks.filter((w) => w !== weekIso);
+      clearedDismissal = state.settings.dismissedReviewWeeks.length !== beforeLen;
+    }
+    return { changed: persistedAnyCard || clearedDismissal, shifted: [], conflicts: [] };
   }
 
   const targetDayIdx = resolvePreferredReviewWeekday(sched, weekDays, queue.byDate);
@@ -1318,9 +1342,10 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
 
 function resolvePreferredReviewWeekday(sched, weekDays, byDate) {
   if (sched.weekdayIndex === 'auto') {
-    let bestIdx = 4; // Friday default
-    let bestCount = -1;
-    for (let i = 0; i < 5; i += 1) {
+    // Item 5: Include all 7 days (Mon–Sun) when choosing the day with the most due reviews
+    let bestIdx = 4; // Friday fallback when tied at 0
+    let bestCount = 0;
+    for (let i = 0; i < 7; i += 1) {
       const count = (byDate.get(weekDays[i].iso) || []).length;
       if (count > bestCount) {
         bestCount = count;

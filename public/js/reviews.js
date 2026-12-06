@@ -390,7 +390,7 @@ export function createReviewsController(deps) {
         : '';
 
     const weekdayOptionsHtml = [
-      `<option value="auto" ${sched.weekdayIndex === 'auto' ? 'selected' : ''}>Automático (dia com mais revisões)</option>`,
+      `<option value="auto" ${sched.weekdayIndex === 'auto' ? 'selected' : ''}>Automático (dia com mais revisões, incl. sáb/dom)</option>`,
       ...WEEKDAY_NAMES_FULL.map(
         (name, idx) => `<option value="${idx}" ${sched.weekdayIndex === idx ? 'selected' : ''}>${name}</option>`,
       ),
@@ -544,7 +544,7 @@ export function createReviewsController(deps) {
         <div class="fsrs-schedule-head">
           <div>
             <h2>Reserva semanal de revisão na grade (meio dia útil)</h2>
-            <p class="chart-sub">Reserva automaticamente 4h em um dia útil da semana para revisar os módulos agendados. Você pode arrastar ou editar o bloco livremente na grade.</p>
+            <p class="chart-sub">Cria automaticamente um bloco de 4h nas semanas com revisões vencendo. Se você arrastar ou editar o bloco, o dia e o horário ficam preservados enquanto a lista de módulos continua atualizada.</p>
           </div>
           <div class="fsrs-schedule-actions">
             <button type="button" id="fsrs-sync-grid-btn" class="ghost-btn">Atualizar bloco na grade</button>

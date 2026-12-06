@@ -278,7 +278,13 @@ const reviewsCtrl = createReviewsController({
     const syncRes = syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: true });
     commitChange(true);
     notifyReviewSyncOutcome(syncRes);
-    showToast('Bloco semanal de revisão atualizado na grade.');
+    const weekSet = new Set(getWeekDays(currentWeekStart).map((d) => d.iso));
+    const hasBlockThisWeek = appState.blocks.some((b) => b.isReviewBlock && weekSet.has(b.date));
+    showToast(
+      hasBlockThisWeek
+        ? 'Bloco semanal de revisão atualizado na grade.'
+        : 'Nenhuma revisão vencendo nesta semana — o bloco será criado automaticamente nas semanas com revisões.',
+    );
   },
   onOpenGrid: () => {
     setActiveView('grid');

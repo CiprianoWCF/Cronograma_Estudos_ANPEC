@@ -43,6 +43,11 @@ import {
 } from '../public/js/state.js';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_BACKUP_BLOCKS = 10000;
+const MAX_BACKUP_QUESTIONS = 20000;
+const MAX_BACKUP_PROGRESS_KEYS = 5000;
+const MAX_BACKUP_HISTORY_WEEKS = 1000;
+const MAX_BACKUP_MODULE_REVIEWS = 500;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const QUESTION_REF_RE = /^(\d{4})\/Q(\d{1,2})$/;
 const VALID_PHASES = new Set(['aprendendo', 'praticando']);
@@ -743,6 +748,142 @@ function validateAndMergeSettings(currentSettings, patch) {
   return next;
 }
 
+function validateFullPautaBackup(body) {
+  if (!isPlainObject(body)) {
+    throw new ApiError(400, 'O corpo para PUT /pauta deve ser um objeto JSON de backup v2.');
+  }
+  if (body.version !== 2) {
+    throw new ApiError(400, 'Campo "version" inválido no backup. Esperado: 2.');
+  }
+  if (!isPlainObject(body.settings)) {
+    throw new ApiError(400, 'Campo obrigatório "settings" ausente ou inválido no backup.');
+  }
+  if (!isPlainObject(body.progress)) {
+    throw new ApiError(400, 'Campo obrigatório "progress" ausente ou inválido no backup.');
+  }
+  if (!Array.isArray(body.blocks)) {
+    throw new ApiError(400, 'Campo obrigatório "blocks" ausente ou inválido no backup.');
+  }
+  if (!isPlainObject(body.history)) {
+    throw new ApiError(400, 'Campo obrigatório "history" ausente ou inválido no backup.');
+  }
+
+  // Validate settings fields when present
+  const settingsKeys = Object.keys(body.settings);
+  if (settingsKeys.length > 0) {
+    const allowedSettings = new Set([
+      'startHour',
+      'endHour',
+      'pomodoroMinutes',
+      'strategy',
+      'weeklyActivitiesGoal',
+      'weeklyQuestionsGoal',
+      'disciplineGoals',
+      'studentName',
+      'reviewSchedule',
+      'dismissedReviewWeeks',
+    ]);
+    const relevantPatch = {};
+    for (const k of settingsKeys) {
+      if (allowedSettings.has(k)) relevantPatch[k] = body.settings[k];
+    }
+    if (Object.keys(relevantPatch).length > 0) {
+      validateAndMergeSettings({}, relevantPatch);
+    }
+  }
+
+  // Validate progress keys & limits
+  const progressKeys = Object.keys(body.progress);
+  if (progressKeys.length > MAX_BACKUP_PROGRESS_KEYS) {
+    throw new ApiError(400, `Campo "progress" excede o limite de ${MAX_BACKUP_PROGRESS_KEYS} registros.`);
+  }
+  for (const key of progressKeys) {
+    const entry = body.progress[key];
+    if (!isPlainObject(entry)) {
+      throw new ApiError(400, `Entrada inválida em "progress[${key}]".`);
+    }
+  }
+
+  // Validate blocks & limits
+  if (body.blocks.length > MAX_BACKUP_BLOCKS) {
+    throw new ApiError(400, `Campo "blocks" excede o limite de ${MAX_BACKUP_BLOCKS} blocos.`);
+  }
+  for (let i = 0; i < body.blocks.length; i += 1) {
+    const blk = body.blocks[i];
+    if (!isPlainObject(blk) || typeof blk.id !== 'string' || blk.id.length === 0 || blk.id.length > 128) {
+      throw new ApiError(400, `Bloco inválido na posição ${i}: campo "id" obrigatório.`);
+    }
+    validateAndNormalizeBlock(blk, { id: blk.id });
+  }
+
+  // Validate history keys & structure (preserving zero values verbatim — Item 7)
+  const historyKeys = Object.keys(body.history);
+  if (historyKeys.length > MAX_BACKUP_HISTORY_WEEKS) {
+    throw new ApiError(400, `Campo "history" excede o limite de ${MAX_BACKUP_HISTORY_WEEKS} semanas.`);
+  }
+  for (const weekIso of historyKeys) {
+    if (!isValidCalendarDate(weekIso)) {
+      throw new ApiError(400, `Chave de semana inválida "${weekIso}" em "history".`);
+    }
+    const wk = body.history[weekIso];
+    if (!isPlainObject(wk)) {
+      throw new ApiError(400, `Entrada inválida em "history[${weekIso}]".`);
+    }
+    for (const phaseKey of ['aprendendo', 'praticando']) {
+      if (wk[phaseKey] !== undefined) {
+        if (!isPlainObject(wk[phaseKey])) {
+          throw new ApiError(400, `Entrada inválida em "history[${weekIso}].${phaseKey}".`);
+        }
+        for (const [discId, val] of Object.entries(wk[phaseKey])) {
+          if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+            throw new ApiError(400, `Valor numérico inválido em "history[${weekIso}].${phaseKey}.${discId}".`);
+          }
+        }
+      }
+    }
+  }
+
+  // Validate optional questionLogs
+  if (body.questionLogs !== undefined) {
+    if (!Array.isArray(body.questionLogs)) {
+      throw new ApiError(400, 'Campo "questionLogs" deve ser um array.');
+    }
+    if (body.questionLogs.length > MAX_BACKUP_QUESTIONS) {
+      throw new ApiError(400, `Campo "questionLogs" excede o limite de ${MAX_BACKUP_QUESTIONS} questões.`);
+    }
+    for (let i = 0; i < body.questionLogs.length; i += 1) {
+      const q = body.questionLogs[i];
+      if (!isPlainObject(q) || typeof q.id !== 'string' || q.id.length === 0 || q.id.length > 128) {
+        throw new ApiError(400, `Questão inválida na posição ${i}: campo "id" obrigatório.`);
+      }
+      validateAndNormalizeQuestion(q, { id: q.id });
+    }
+  }
+
+  // Validate optional moduleReviews
+  if (body.moduleReviews !== undefined) {
+    if (!isPlainObject(body.moduleReviews)) {
+      throw new ApiError(400, 'Campo "moduleReviews" deve ser um objeto.');
+    }
+    const revKeys = Object.keys(body.moduleReviews);
+    if (revKeys.length > MAX_BACKUP_MODULE_REVIEWS) {
+      throw new ApiError(400, `Campo "moduleReviews" excede o limite de ${MAX_BACKUP_MODULE_REVIEWS} registros.`);
+    }
+    for (const key of revKeys) {
+      const card = body.moduleReviews[key];
+      if (!isPlainObject(card) || !isValidCalendarDate(card.dueDate)) {
+        throw new ApiError(400, `Cartão FSRS inválido em "moduleReviews[${key}]": "dueDate" deve ser AAAA-MM-DD válida.`);
+      }
+      if (card.stability !== undefined && (typeof card.stability !== 'number' || !Number.isFinite(card.stability) || card.stability <= 0)) {
+        throw new ApiError(400, `Campo "stability" inválido em "moduleReviews[${key}]".`);
+      }
+      if (card.difficulty !== undefined && (typeof card.difficulty !== 'number' || !Number.isFinite(card.difficulty) || card.difficulty < 1 || card.difficulty > 10)) {
+        throw new ApiError(400, `Campo "difficulty" inválido em "moduleReviews[${key}]".`);
+      }
+    }
+  }
+}
+
 function recordProgressDeltaLocal(state, itemRef, delta) {
   if (!delta) return;
   const weekIso = getCurrentWeekStartIso();
@@ -894,19 +1035,18 @@ export async function startLocalApi({
         }
         if (req.method === 'PUT') {
           const body = await readJsonBody(req);
-          if (!isPlainObject(body)) {
-            throw new ApiError(400, 'O corpo para PUT /pauta deve ser um objeto JSON de backup v2.');
-          }
+          validateFullPautaBackup(body);
           const { result: summary } = await store.mutateState(() => ({
-            nextState: body,
+            nextState: structuredClone(body),
             result: {
               ok: true,
+              backupCreated: true,
               summary: {
-                blocks: Array.isArray(body.blocks) ? body.blocks.length : 0,
+                blocks: body.blocks.length,
                 questionLogs: Array.isArray(body.questionLogs) ? body.questionLogs.length : 0,
-                progressKeys: isPlainObject(body.progress) ? Object.keys(body.progress).length : 0,
+                progressKeys: Object.keys(body.progress).length,
                 moduleReviews: isPlainObject(body.moduleReviews) ? Object.keys(body.moduleReviews).length : 0,
-                historyWeeks: isPlainObject(body.history) ? Object.keys(body.history).length : 0,
+                historyWeeks: Object.keys(body.history).length,
               },
             },
           }));
