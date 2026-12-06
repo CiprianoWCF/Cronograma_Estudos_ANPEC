@@ -19,6 +19,7 @@ import {
   REVIEW_STAGE_META,
   REVIEW_STAGES,
   addDays,
+  cleanupOrphanAutoFsrsOnProgressDrop,
   computeAnpecMetrics,
   computeEvolutionSeries,
   computeFsrsQueue,
@@ -29,6 +30,7 @@ import {
   getItemReviewStage,
   getModuleReviewCard,
   getModuleStageStats,
+  getOrphanReviewQuestions,
   getReviewScheduleSettings,
   getWeekDays,
   getWeekReviewConflicts,
@@ -360,6 +362,11 @@ function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}
           : existing.includeInReview !== undefined
             ? { includeInReview: existing.includeInReview }
             : {}),
+        ...(input.stage !== undefined
+          ? { stage: input.stage }
+          : existing.stage !== undefined
+            ? { stage: existing.stage }
+            : {}),
       }
     : {
         id,
@@ -372,7 +379,19 @@ function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}
         elapsedSeconds: input.elapsedSeconds !== undefined ? input.elapsedSeconds : 0,
         ...(input.note !== undefined ? { note: input.note } : {}),
         ...(input.includeInReview !== undefined ? { includeInReview: input.includeInReview } : {}),
+        ...(input.stage !== undefined ? { stage: input.stage } : {}),
       };
+
+  if (candidate.stage !== undefined) {
+    const normStage = normalizeReviewStage(candidate.stage);
+    if (!normStage) {
+      throw new ApiError(400, 'Campo "stage" inválido. Use "aprendendo", "praticando_l1" ou "praticando_l2".');
+    }
+    candidate.stage = normStage;
+    if (candidate.phase === undefined) {
+      candidate.phase = normStage === REVIEW_STAGES.APRENDENDO ? 'aprendendo' : 'praticando';
+    }
+  }
 
   if (!isValidCalendarDate(candidate.date)) {
     throw new ApiError(400, 'Campo "date" inválido. Use o formato AAAA-MM-DD com data válida.');
@@ -713,9 +732,9 @@ function validateAndMergeSettings(currentSettings, patch) {
     if (rs.weekdayIndex !== undefined) {
       if (
         rs.weekdayIndex !== 'auto' &&
-        (!Number.isInteger(rs.weekdayIndex) || rs.weekdayIndex < 0 || rs.weekdayIndex > 4)
+        (!Number.isInteger(rs.weekdayIndex) || rs.weekdayIndex < 0 || rs.weekdayIndex > 6)
       ) {
-        throw new ApiError(400, 'Campo "reviewSchedule.weekdayIndex" deve ser 0–4 ou "auto".');
+        throw new ApiError(400, 'Campo "reviewSchedule.weekdayIndex" deve ser 0–6 ou "auto".');
       }
       prevRs.weekdayIndex = rs.weekdayIndex;
     }
@@ -1177,6 +1196,7 @@ export async function startLocalApi({
         }
         const metrics = {
           strategy: rawMetrics.strategy,
+          recentPace: rawMetrics.recentPace,
           aprendendo: rawMetrics.aprendendo,
           praticando: rawMetrics.praticando,
           byDiscipline: byDisciplineObj,
@@ -1187,6 +1207,8 @@ export async function startLocalApi({
         const rawSlices = computeStudyTimeSlices(state, weekStartDate, { scope, source });
         const timeSlices = {
           totalMinutes: rawSlices.totalMinutes,
+          reviewMinutes: Math.round(rawSlices.reviewMinutes || 0),
+          unassignedMinutes: Math.round(rawSlices.unassignedMinutes || 0),
           slices: rawSlices.slices.map((s) => ({
             disciplineId: s.disc.id,
             disciplineName: s.disc.name,
@@ -1198,16 +1220,42 @@ export async function startLocalApi({
         const rawWeek = computeWeekSummary(state, weekStartDate);
         const weekDiscMinsObj = {};
         for (const [discId, mins] of rawWeek.weekDiscMins.entries()) {
+          const discDef = getDisciplineById(discId);
+          const goalHours = Number(state.settings?.disciplineGoals?.[discId] ?? discDef?.defaultWeeklyGoalHours ?? 6);
+          const goalMins = goalHours * 60;
           weekDiscMinsObj[discId] = {
             planned: Math.round(mins.planned),
             actual: Math.round(mins.actual),
+            goalHours,
+            plannedGoalPct: goalMins > 0 ? Math.round((mins.planned / goalMins) * 100) : 0,
+            actualGoalPct: goalMins > 0 ? Math.round((mins.actual / goalMins) * 100) : 0,
           };
         }
         const weekSummary = {
           plannedStudyMins: Math.round(rawWeek.plannedStudyMins),
           actualStudyMins: Math.round(rawWeek.actualStudyMins),
           plannedPersonalMins: Math.round(rawWeek.plannedPersonalMins),
+          reviewPlannedMins: Math.round(rawWeek.reviewPlannedMins || 0),
+          reviewActualMins: Math.round(rawWeek.reviewActualMins || 0),
           byDiscipline: weekDiscMinsObj,
+        };
+
+        const fsrsQueue = computeFsrsQueue(state, { stage: 'all', disciplineId: 'all' });
+        const orphanFlagged = getOrphanReviewQuestions(state, { disciplineId: 'all', stage: 'all' });
+        const flaggedQuestionsCount = (Array.isArray(state.questionLogs) ? state.questionLogs : []).filter(
+          (q) => q && q.includeInReview,
+        ).length;
+        const fsrsSummary = {
+          overdueCount: fsrsQueue.overdue.length,
+          todayCount: fsrsQueue.today.length,
+          dueCount: fsrsQueue.dueCount,
+          upcoming7Count: fsrsQueue.upcoming7.length,
+          totalScheduled: fsrsQueue.totalScheduled,
+          avgRetentionPct: fsrsQueue.avgRetentionPct,
+          pauseAprendendo: fsrsQueue.pauseAprendendo,
+          pausedAprendendoCount: fsrsQueue.pausedAprendendoCount,
+          flaggedQuestionsCount,
+          orphanFlaggedGroupsCount: orphanFlagged.length,
         };
 
         const rawDiff = computeQuestionDifficultyMetrics(state, { phase });
@@ -1259,6 +1307,7 @@ export async function startLocalApi({
           timeSlices,
           weekSummary,
           questionDifficulty,
+          fsrsSummary,
         });
         return;
       }
@@ -1317,6 +1366,7 @@ export async function startLocalApi({
             'disciplineId',
             'moduleId',
             'phase',
+            'stage',
             'questionRef',
             'difficulty',
             'elapsedSeconds',
@@ -1565,16 +1615,38 @@ export async function startLocalApi({
         if (!isPlainObject(body) || body.confirm !== true) {
           throw new ApiError(400, 'Operação destrutiva: envie {"confirm": true} para zerar progresso e histórico.');
         }
+        if (body.resetReviews !== undefined && typeof body.resetReviews !== 'boolean') {
+          throw new ApiError(400, 'Campo "resetReviews" deve ser booleano (true ou false).');
+        }
+        if (body.resetQuestions !== undefined && typeof body.resetQuestions !== 'boolean') {
+          throw new ApiError(400, 'Campo "resetQuestions" deve ser booleano (true ou false).');
+        }
+        const resetReviews = Boolean(body.resetReviews);
+        const resetQuestions = Boolean(body.resetQuestions);
         const { result: resetRes } = await store.mutateState((draft) => {
           const clearedProgressKeys = isPlainObject(draft.progress) ? Object.keys(draft.progress).length : 0;
           const clearedHistoryWeeks = isPlainObject(draft.history) ? Object.keys(draft.history).length : 0;
+          const clearedReviewCards = resetReviews && isPlainObject(draft.moduleReviews)
+            ? Object.keys(draft.moduleReviews).length
+            : 0;
+          const clearedQuestions = resetQuestions && Array.isArray(draft.questionLogs)
+            ? draft.questionLogs.length
+            : 0;
           draft.progress = {};
           draft.history = {};
+          if (resetReviews) {
+            draft.moduleReviews = {};
+          }
+          if (resetQuestions) {
+            draft.questionLogs = [];
+          }
           return {
             result: {
               ok: true,
               clearedProgressKeys,
               clearedHistoryWeeks,
+              ...(resetReviews ? { clearedReviewCards } : {}),
+              ...(resetQuestions ? { clearedQuestions } : {}),
             },
           };
         });
@@ -1602,6 +1674,10 @@ export async function startLocalApi({
               recordProgressDeltaLocal(draft, itemRef, -prevDone);
             }
             delete draft.progress[key];
+            const itemStage = getItemReviewStage(itemRef.item);
+            if (itemStage) {
+              cleanupOrphanAutoFsrsOnProgressDrop(draft, itemRef.mod.id, itemStage);
+            }
             return { result: { ok: true, key } };
           });
           onMutated();
@@ -1678,6 +1754,8 @@ export async function startLocalApi({
                 dueDate: init.srs.dueDate,
               };
             }
+          } else if (itemStage && stageStats && !stageStats.isComplete) {
+            cleanupOrphanAutoFsrsOnProgressDrop(draft, itemRef.mod.id, itemStage);
           }
 
           return {

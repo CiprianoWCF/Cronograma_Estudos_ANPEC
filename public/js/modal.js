@@ -2,6 +2,8 @@ import { priorityStars } from './anpec-catalog.js';
 import { enhanceAllPopups } from './macos-popup.js';
 import {
   ANPEC_DISCIPLINES,
+  REVIEW_STAGE_LIST,
+  REVIEW_STAGE_META,
   createId,
   escapeHtml,
   formatMinutes,
@@ -10,6 +12,8 @@ import {
   getItemPriority,
   getItemProgress,
   getModuleById,
+  getModuleReviewCard,
+  getSwatch,
   getWeekDays,
   slotToTime,
 } from './state.js';
@@ -92,13 +96,13 @@ export function createBlockModalController(deps) {
     personalSection.hidden = kind !== 'personal';
   }
 
-  function createDefaultEntry(state) {
-    const firstDisc = ANPEC_DISCIPLINES[0];
-    const firstMod = firstDisc.modules[0];
+  function createDefaultEntry(state, discId = null) {
+    const disc = (discId ? getDisciplineById(discId) : null) || ANPEC_DISCIPLINES[0];
+    const firstMod = disc.modules[0];
     const pendingTopics = firstMod.topics.filter((t) => !getItemProgress(state, t).isDone);
     const initialIds = (pendingTopics.length > 0 ? pendingTopics.slice(0, 2) : firstMod.topics.slice(0, 2)).map((t) => t.id);
     return {
-      disciplineId: firstDisc.id,
+      disciplineId: disc.id,
       moduleId: firstMod.id,
       phaseFilter: 'aprendendo',
       itemIds: initialIds,
@@ -120,7 +124,23 @@ export function createBlockModalController(deps) {
     const strategy = state.settings?.strategy || 'extensivo';
 
     if (draftEntries.length === 0) {
-      draftEntries.push(createDefaultEntry(state));
+      const quickBtns = ANPEC_DISCIPLINES.map((d) => {
+        const sw = getSwatch(d.colorKey);
+        return `
+          <button type="button" class="ghost-btn modal-quick-disc-btn" data-quick-add-disc="${escapeHtml(d.id)}">
+            <span class="disc-swatch" style="background:${sw.color}"></span>
+            <span>+ ${escapeHtml(d.name)}</span>
+          </button>
+        `;
+      }).join('');
+      entriesList.innerHTML = `
+        <div class="modal-empty-entries">
+          <p class="section-help">Nenhuma matéria vinculada (este bloco será contabilizado como <strong>Estudo geral</strong>). Selecione uma disciplina para vincular módulos:</p>
+          <div class="modal-quick-disc-row">${quickBtns}</div>
+        </div>
+      `;
+      form.scrollTop = prevBodyScroll;
+      return;
     }
 
     entriesList.innerHTML = draftEntries
@@ -149,10 +169,27 @@ export function createBlockModalController(deps) {
           return true;
         });
 
+        const fsrsBannerHtml =
+          phaseFilter === 'review'
+            ? (() => {
+                const cards = REVIEW_STAGE_LIST.map((stg) => {
+                  const c = getModuleReviewCard(state, mod.id, stg);
+                  return c?.dueDate ? `${REVIEW_STAGE_META[stg]?.shortLabel}: ${c.dueDate.slice(5).split('-').reverse().join('/')}` : null;
+                }).filter(Boolean);
+                return cards.length > 0
+                  ? `<div class="modal-fsrs-hint"><strong>Ciclo FSRS ativo neste módulo:</strong> ${escapeHtml(cards.join(' · '))}</div>`
+                  : '';
+              })()
+            : '';
+
         const checklistHtml =
           visibleItems.length === 0
-            ? '<div class="section-help">Nenhum item nesta categoria para este módulo.</div>'
-            : visibleItems
+            ? `${fsrsBannerHtml}<div class="section-help">${
+                phaseFilter === 'review'
+                  ? 'Nenhuma aula/lista marcada manualmente como "Rever" neste módulo.'
+                  : 'Nenhum item nesta categoria para este módulo.'
+              }</div>`
+            : `${fsrsBannerHtml}${visibleItems
                 .map((item) => {
                   const prog = getItemProgress(state, item);
                   const includedInBlock = entry.itemIds.includes(item.id);
@@ -189,7 +226,7 @@ export function createBlockModalController(deps) {
                     </div>
                   `;
                 })
-                .join('');
+                .join('')}`;
 
         return `
           <div class="study-entry-card" data-entry-idx="${idx}">
@@ -208,7 +245,6 @@ export function createBlockModalController(deps) {
                 data-idx="${idx}"
                 aria-label="Remover módulo deste bloco"
                 title="Remover módulo"
-                ${draftEntries.length <= 1 ? 'disabled' : ''}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                   <line x1="18" y1="6" x2="6" y2="18" />
@@ -260,7 +296,7 @@ export function createBlockModalController(deps) {
     actualMinutesInput.value = '0';
     notesInput.value = '';
     personalCategorySelect.value = 'Saúde & Treino';
-    draftEntries = [createDefaultEntry(state)];
+    draftEntries = [];
     renderEntries();
     enhanceAllPopups(modal);
 
@@ -371,6 +407,14 @@ export function createBlockModalController(deps) {
   });
 
   entriesList.addEventListener('click', (e) => {
+    const quickDiscBtn = e.target.closest('[data-quick-add-disc]');
+    if (quickDiscBtn) {
+      const state = deps.getState();
+      draftEntries.push(createDefaultEntry(state, quickDiscBtn.dataset.quickAddDisc));
+      renderEntries();
+      return;
+    }
+
     const phaseBtn = e.target.closest('.phase-chip');
     if (phaseBtn) {
       const idx = Number(phaseBtn.dataset.idx);
@@ -382,10 +426,8 @@ export function createBlockModalController(deps) {
     const removeBtn = e.target.closest('.remove-entry-btn');
     if (removeBtn) {
       const idx = Number(removeBtn.dataset.idx);
-      if (draftEntries.length > 1) {
-        draftEntries.splice(idx, 1);
-        renderEntries();
-      }
+      draftEntries.splice(idx, 1);
+      renderEntries();
       return;
     }
 

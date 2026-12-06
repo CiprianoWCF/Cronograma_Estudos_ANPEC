@@ -10,11 +10,16 @@ import { exportReportPdf, exportReportPng } from './report-export.js';
 import {
   ANPEC_DISCIPLINES,
   MONTH_SHORT,
+  REVIEW_STAGE_LIST,
   REVIEW_STAGE_META,
+  REVIEW_STAGES,
   addDays,
+  applyQuestionContentProgress,
+  cleanupOrphanAutoFsrsOnProgressDrop,
   computeAnpecMetrics,
   computeEvolutionSeries,
   computeFsrsQueue,
+  computeQuestionDifficultyMetrics,
   computeStudyTimeSlices,
   computeWeekSummary,
   createId,
@@ -26,10 +31,14 @@ import {
   getItemProgress,
   getItemRef,
   getItemReviewStage,
+  getModuleReviewCard,
   getReviewScheduleSettings,
   getSwatch,
   getWeekDays,
   getWeekStart,
+  inferQuestionStage,
+  makeModuleReviewKey,
+  normalizeReviewStage,
   parseLocalDate,
   recordProgressDelta,
   removeModuleFromFsrs,
@@ -98,12 +107,41 @@ const cancelExportModalBtn = document.getElementById('cancel-export-modal-btn');
 const exportPngBtn = document.getElementById('export-png-btn');
 const exportPdfBtn = document.getElementById('export-pdf-btn');
 
-function showToast(message) {
+const resetModal = document.getElementById('reset-progress-modal');
+const resetForm = document.getElementById('reset-progress-form');
+const closeResetModalBtn = document.getElementById('close-reset-modal-btn');
+const cancelResetModalBtn = document.getElementById('cancel-reset-modal-btn');
+const resetOptProgress = document.getElementById('reset-opt-progress');
+const resetOptReviews = document.getElementById('reset-opt-reviews');
+const resetOptQuestions = document.getElementById('reset-opt-questions');
+
+function showToast(message, { actionLabel = null, onAction = null, durationMs = 3400 } = {}) {
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.textContent = message;
+  el.className = actionLabel ? 'toast has-action' : 'toast';
+  const msgSpan = document.createElement('span');
+  msgSpan.textContent = message;
+  el.appendChild(msgSpan);
+
+  let timerId = null;
+  const dismiss = () => {
+    if (timerId) clearTimeout(timerId);
+    el.remove();
+  };
+
+  if (actionLabel && typeof onAction === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action-btn';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', () => {
+      dismiss();
+      onAction();
+    });
+    el.appendChild(btn);
+  }
+
   toastContainer.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  timerId = setTimeout(dismiss, durationMs);
 }
 
 function handleItemAction(itemId, action, { skipRender = false } = {}) {
@@ -132,9 +170,9 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
   let autoScheduledToast = null;
   if (nextDone !== prevDone) {
     recordProgressDelta(appState, ref.item, nextDone - prevDone);
-    if (nextDone >= ref.item.totalCount) {
-      const itemStage = getItemReviewStage(ref.item);
-      if (itemStage) {
+    const itemStage = getItemReviewStage(ref.item);
+    if (itemStage) {
+      if (nextDone >= ref.item.totalCount) {
         const modInit = ensureModuleStageFsrsOnProgress(appState, ref.mod.id, itemStage);
         if (modInit?.created && modInit.srs?.dueDate) {
           const dt = parseIsoDateLocal(modInit.srs.dueDate);
@@ -142,6 +180,8 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
           const stageLabel = REVIEW_STAGE_META[itemStage]?.shortLabel || itemStage;
           autoScheduledToast = `${ref.mod.name} (${stageLabel}) concluído · revisão agendada para ${dateStr}.`;
         }
+      } else if (nextDone < prevDone) {
+        cleanupOrphanAutoFsrsOnProgressDrop(appState, ref.mod.id, itemStage);
       }
     }
   }
@@ -159,6 +199,10 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
 const disciplinesCtrl = createDisciplinesController({
   getState: () => appState,
   onItemAction: handleItemAction,
+  onOpenReviews: (discId, stage) => {
+    setActiveView('reviews');
+    reviewsCtrl.focusDisciplineAndStage(discId, stage);
+  },
   onQuietSave: () => {
     scheduleSave(appState, false);
   },
@@ -176,20 +220,92 @@ const timerCtrl = createTimerController({
       commitChange(true);
     }
   },
+  onLogFreeSession: (minsToAdd, targetBlockId) => {
+    if (targetBlockId) {
+      const block = appState.blocks.find((b) => b.id === targetBlockId);
+      if (block) {
+        block.actualMinutes = Number(block.actualMinutes || 0) + minsToAdd;
+        commitChange(true);
+        showToast(`+${minsToAdd} min da sessão livre registrados em “${block.title || 'Bloco'}”.`);
+        return;
+      }
+    }
+    const now = new Date();
+    const todayIso = toISODate(now);
+    const durationSlots = Math.max(1, Math.min(24, Math.ceil(minsToAdd / 15)));
+    const endSlotRaw = Math.min(96, Math.max(1, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15)));
+    const startSlot = Math.max(0, endSlotRaw - durationSlots);
+    const endSlot = Math.min(96, Math.max(startSlot + 1, endSlotRaw));
+    appState.blocks.push({
+      id: createId('blk'),
+      kind: 'study',
+      date: todayIso,
+      startSlot,
+      endSlot,
+      title: 'Sessão livre de estudo',
+      notes: `Registrado pelo cronômetro (+${minsToAdd} min).`,
+      actualMinutes: minsToAdd,
+      entries: [],
+    });
+    commitChange(true);
+    showToast(`Sessão livre (+${minsToAdd} min) salva como novo bloco na grade de hoje.`);
+  },
   onNotify: showToast,
 });
 
+function isModuleInActiveFsrs(moduleId, stage) {
+  const { pauseAprendendo } = getReviewScheduleSettings(appState);
+  if (stage) {
+    if (pauseAprendendo && stage === REVIEW_STAGES.APRENDENDO) return false;
+    return Boolean(getModuleReviewCard(appState, moduleId, stage));
+  }
+  return REVIEW_STAGE_LIST.some((stg) => {
+    if (pauseAprendendo && stg === REVIEW_STAGES.APRENDENDO) return false;
+    return Boolean(getModuleReviewCard(appState, moduleId, stg));
+  });
+}
+
 const questionsCtrl = createQuestionsController({
   getState: () => appState,
-  onAddQuestionLogs: (entries) => {
+  onAddQuestionLogs: (entries, opts = {}) => {
     if (!Array.isArray(entries) || entries.length === 0) return;
     if (!Array.isArray(appState.questionLogs)) appState.questionLogs = [];
     appState.questionLogs.push(...entries);
+
+    let progressNote = '';
+    if (opts.syncContentProgress) {
+      const first = entries[0];
+      const syncRes = applyQuestionContentProgress(appState, {
+        disciplineId: first.disciplineId,
+        moduleId: first.moduleId,
+        stage: opts.stage || first.stage || REVIEW_STAGES.PRATICANDO_L1,
+        count: entries.length,
+      });
+      if (syncRes.applied > 0) {
+        progressNote = ` · +${syncRes.applied} em Conteúdo`;
+      }
+      if (syncRes.autoScheduled?.srs?.dueDate) {
+        const dt = parseIsoDateLocal(syncRes.autoScheduled.srs.dueDate);
+        const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : syncRes.autoScheduled.srs.dueDate;
+        progressNote += ` · revisão agendada para ${dateStr}`;
+      }
+    }
+
     commitChange(true);
+
+    const anyFlagged = entries.some((e) => e.includeInReview);
+    const firstEntry = entries[0];
+    const notInFsrsHint =
+      anyFlagged && !isModuleInActiveFsrs(firstEntry.moduleId, inferQuestionStage(firstEntry))
+        ? ' · módulo ainda fora do FSRS (veja em Revisões).'
+        : '';
+    const dupNote =
+      Array.isArray(opts.skippedDuplicates) && opts.skippedDuplicates.length > 0
+        ? ` (${opts.skippedDuplicates.length} duplicada(s) ignorada(s))`
+        : '';
+
     showToast(
-      entries.length === 1
-        ? '1 questão adicionada.'
-        : `${entries.length} questões adicionadas.`,
+      `${entries.length === 1 ? '1 questão adicionada' : `${entries.length} questões adicionadas`}${progressNote}${dupNote}${notInFsrsHint}`,
     );
   },
   onUpdateQuestionDifficulty: (logId, nextDifficulty) => {
@@ -199,17 +315,47 @@ const questionsCtrl = createQuestionsController({
     target.difficulty = nextDifficulty;
     commitChange(true);
   },
+  onUpdateQuestionLog: (logId, patch) => {
+    if (!Array.isArray(appState.questionLogs)) return;
+    const target = appState.questionLogs.find((q) => q.id === logId);
+    if (!target) return;
+    if (patch.note !== undefined) {
+      if (patch.note) target.note = patch.note;
+      else delete target.note;
+    }
+    if (patch.stage) target.stage = patch.stage;
+    if (patch.phase) target.phase = patch.phase;
+    if (patch.date) target.date = patch.date;
+    if (patch.elapsedSeconds !== undefined) target.elapsedSeconds = patch.elapsedSeconds;
+    commitChange(true);
+    showToast('Registro atualizado.');
+  },
   onToggleQuestionReview: (logId) => {
     if (!Array.isArray(appState.questionLogs)) return;
     const target = appState.questionLogs.find((q) => q.id === logId);
     if (!target) return;
     target.includeInReview = !target.includeInReview;
     commitChange(true);
-    showToast(
-      target.includeInReview
-        ? `${target.questionRef} incluída nas observações da revisão do módulo.`
-        : `${target.questionRef} removida das observações de revisão.`,
-    );
+    if (target.includeInReview) {
+      const inFsrs = isModuleInActiveFsrs(target.moduleId, inferQuestionStage(target));
+      showToast(
+        inFsrs
+          ? `${target.questionRef} incluída nas observações da revisão do módulo.`
+          : `${target.questionRef} marcada ★ · módulo ainda fora do FSRS (aparece em Revisões → Questões aguardando ciclo).`,
+        {
+          actionLabel: inFsrs ? null : 'Abrir Revisões',
+          onAction: inFsrs
+            ? null
+            : () => {
+                setActiveView('reviews');
+                reviewsCtrl.focusDisciplineAndStage(target.disciplineId, 'all');
+              },
+          durationMs: inFsrs ? 3400 : 6000,
+        },
+      );
+    } else {
+      showToast(`${target.questionRef} removida das observações de revisão.`);
+    }
   },
   onDeleteQuestionLog: (logId) => {
     if (!Array.isArray(appState.questionLogs)) return;
@@ -242,7 +388,18 @@ const reviewsCtrl = createReviewsController({
   getState: () => appState,
   getWeekStart: () => currentWeekStart,
   onRateModuleReview: (moduleId, rating, stage) => {
-    const updated = reviewModuleWithFsrs(appState, moduleId, rating, { stage });
+    const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+    const cardKey = makeModuleReviewKey(moduleId, normStage);
+    const hadKeyed = Boolean(appState.moduleReviews && Object.prototype.hasOwnProperty.call(appState.moduleReviews, cardKey));
+    const prevKeyed = hadKeyed ? structuredClone(appState.moduleReviews[cardKey]) : null;
+    const hadLegacy = Boolean(
+      normStage === REVIEW_STAGES.APRENDENDO &&
+        appState.moduleReviews &&
+        Object.prototype.hasOwnProperty.call(appState.moduleReviews, moduleId),
+    );
+    const prevLegacy = hadLegacy ? structuredClone(appState.moduleReviews[moduleId]) : null;
+
+    const updated = reviewModuleWithFsrs(appState, moduleId, rating, { stage: normStage });
     if (!updated) return;
     const syncRes = syncWeeklyReviewBlock(appState, currentWeekStart);
     commitChange(true);
@@ -250,7 +407,22 @@ const reviewsCtrl = createReviewsController({
     const dt = parseIsoDateLocal(updated.dueDate);
     const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : updated.dueDate;
     const stageLabel = REVIEW_STAGE_META[updated.stage]?.shortLabel || updated.stage;
-    showToast(`${updated.mod.name} (${stageLabel}) · próxima revisão em ${formatIntervalLabel(updated.intervalDays)} (${dateStr}).`);
+    showToast(
+      `${updated.mod.name} (${stageLabel}) · próxima revisão em ${formatIntervalLabel(updated.intervalDays)} (${dateStr}).`,
+      {
+        actionLabel: 'Desfazer',
+        durationMs: 7500,
+        onAction: () => {
+          if (!appState.moduleReviews) appState.moduleReviews = {};
+          if (hadKeyed) appState.moduleReviews[cardKey] = prevKeyed;
+          else delete appState.moduleReviews[cardKey];
+          if (hadLegacy) appState.moduleReviews[moduleId] = prevLegacy;
+          syncWeeklyReviewBlock(appState, currentWeekStart);
+          commitChange(true);
+          showToast(`Avaliação de ${updated.mod.name} (${stageLabel}) desfeita.`);
+        },
+      },
+    );
   },
   onRemoveModuleReview: (moduleId, stage) => {
     const removed = removeModuleFromFsrs(appState, moduleId, stage);
@@ -394,6 +566,8 @@ function renderSidebar() {
   sidebarDiscList.innerHTML = ANPEC_DISCIPLINES.map((disc) => {
     const sw = getSwatch(disc.colorKey);
     const mins = discMinutes.get(disc.id) || 0;
+    const goalHrs = Number(appState.settings?.disciplineGoals?.[disc.id] ?? disc.defaultWeeklyGoalHours ?? 6);
+    const goalPct = goalHrs > 0 ? Math.min(100, Math.round((mins / (goalHrs * 60)) * 100)) : 0;
     const isSelected = filterDisciplineId === disc.id;
     return `
       <li>
@@ -401,12 +575,18 @@ function renderSidebar() {
           type="button"
           class="disc-filter-btn ${isSelected ? 'is-selected' : ''}"
           data-disc-id="${escapeHtml(disc.id)}"
+          title="Semana: ${formatMinutes(mins)} de ${goalHrs}h meta (${goalPct}%)"
         >
-          <span class="disc-filter-left">
-            <span class="disc-swatch" style="background:${sw.color}"></span>
-            <span class="disc-filter-name">${escapeHtml(disc.name)}</span>
-          </span>
-          <span class="disc-filter-hours">${formatMinutes(mins)}</span>
+          <div class="disc-filter-row-top">
+            <span class="disc-filter-left">
+              <span class="disc-swatch" style="background:${sw.color}"></span>
+              <span class="disc-filter-name">${escapeHtml(disc.name)}</span>
+            </span>
+            <span class="disc-filter-hours tabular">${formatMinutes(mins)}<span class="disc-filter-goal">/${goalHrs}h</span></span>
+          </div>
+          <div class="disc-filter-goal-track">
+            <div class="disc-filter-goal-fill" style="width:${goalPct}%;background:${sw.color}"></div>
+          </div>
         </button>
       </li>
     `;
@@ -462,8 +642,9 @@ function renderAll() {
       onItemAction: (itemId, action) => {
         handleItemAction(itemId, action, { skipRender: true });
       },
-      onOpenReviews: () => {
+      onOpenReviews: (dateIso) => {
         setActiveView('reviews');
+        if (dateIso) reviewsCtrl.focusDate(dateIso);
       },
     });
   } else if (activeView === 'disciplines') {
@@ -496,6 +677,10 @@ function renderAll() {
         setItemProgressField(appState, itemId, { needsReview: false });
         commitChange(true);
         showToast('Revisão concluída.');
+      },
+      onOpenReviews: (dateIso) => {
+        setActiveView('reviews');
+        if (dateIso) reviewsCtrl.focusDate(dateIso);
       },
     });
   }
@@ -547,10 +732,10 @@ todayBtn.addEventListener('click', () => {
 copyPrevWeekBtn.addEventListener('click', () => {
   const prevStart = addDays(currentWeekStart, -7);
   const prevSet = new Set(getWeekDays(prevStart).map((d) => d.iso));
-  const prevBlocks = appState.blocks.filter((b) => prevSet.has(b.date));
+  const prevBlocks = appState.blocks.filter((b) => prevSet.has(b.date) && !b.isReviewBlock);
 
   if (prevBlocks.length === 0) {
-    showToast('Não há blocos na semana anterior para copiar.');
+    showToast('Não há blocos de estudo/agenda pessoal na semana anterior para copiar.');
     return;
   }
 
@@ -568,7 +753,7 @@ copyPrevWeekBtn.addEventListener('click', () => {
   }
 
   commitChange(true);
-  showToast(`${prevBlocks.length} blocos copiados da semana anterior.`);
+  showToast(`${prevBlocks.length} ${prevBlocks.length === 1 ? 'bloco copiado' : 'blocos copiados'} da semana anterior (revisão FSRS gerenciada automaticamente).`);
 });
 
 newBlockBtn.addEventListener('click', () => {
@@ -625,14 +810,57 @@ importBackupBtn.addEventListener('click', () => {
   importFileInput.click();
 });
 
+function openResetModal() {
+  if (!resetModal) return;
+  if (resetOptProgress) resetOptProgress.checked = true;
+  if (resetOptReviews) resetOptReviews.checked = true;
+  if (resetOptQuestions) resetOptQuestions.checked = false;
+  resetModal.hidden = false;
+}
+
+function closeResetModal() {
+  if (resetModal) resetModal.hidden = true;
+}
+
 resetProgressBtn.addEventListener('click', () => {
   backupDropdown.hidden = true;
-  const ok = window.confirm('Zerar todo o progresso de aulas, listas e revisões da ANPEC? Os blocos da sua grade semanal serão mantidos.');
-  if (!ok) return;
-  appState.progress = {};
-  appState.history = {};
+  openResetModal();
+});
+
+closeResetModalBtn?.addEventListener('click', closeResetModal);
+cancelResetModalBtn?.addEventListener('click', closeResetModal);
+resetModal?.addEventListener('click', (e) => {
+  if (e.target === resetModal) closeResetModal();
+});
+
+resetForm?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const clearProgress = Boolean(resetOptProgress?.checked);
+  const clearReviews = Boolean(resetOptReviews?.checked);
+  const clearQuestions = Boolean(resetOptQuestions?.checked);
+  if (!clearProgress && !clearReviews && !clearQuestions) {
+    showToast('Selecione pelo menos uma opção para zerar.');
+    return;
+  }
+  const clearedLabels = [];
+  if (clearProgress) {
+    appState.progress = {};
+    appState.history = {};
+    clearedLabels.push('progresso');
+  }
+  if (clearReviews) {
+    appState.moduleReviews = {};
+    appState.blocks = (appState.blocks || []).filter((b) => !(b.isReviewBlock && !b.userAdjusted));
+    if (appState.settings) appState.settings.dismissedReviewWeeks = [];
+    clearedLabels.push('revisões FSRS');
+  }
+  if (clearQuestions) {
+    appState.questionLogs = [];
+    clearedLabels.push('questões');
+  }
+  closeResetModal();
   commitChange(true);
-  showToast('Progresso ANPEC zerado.');
+  showToast(`Dados zerados: ${clearedLabels.join(', ')}.`);
 });
 
 // Export Report Modal (PDF / PNG)
@@ -659,6 +887,8 @@ function buildReportPayload() {
     disciplineProgress: false,
     priorities: false,
     evolution: false,
+    fsrsReviews: false,
+    questionDifficulty: false,
     weeklyAndReview: false,
   };
   for (const cb of checkedBoxes) {
@@ -679,6 +909,11 @@ function buildReportPayload() {
     source: chartState.timeSource,
   });
   const weekSummary = computeWeekSummary(appState, currentWeekStart);
+  const fsrsQueue = computeFsrsQueue(appState, { stage: 'all', disciplineId: 'all' });
+  const questionDifficulty = computeQuestionDifficultyMetrics(appState, { phase: chartState.panelPhase || 'all' });
+  const flaggedQuestionsCount = (Array.isArray(appState.questionLogs) ? appState.questionLogs : []).filter(
+    (q) => q && q.includeInReview,
+  ).length;
 
   const now = new Date();
   const dd = String(now.getDate()).padStart(2, '0');
@@ -698,6 +933,9 @@ function buildReportPayload() {
     evoPhase: chartState.evoPhase,
     evoMode: chartState.evoMode,
     weekSummary,
+    fsrsQueue,
+    questionDifficulty,
+    flaggedQuestionsCount,
     sections,
   };
 }
@@ -743,6 +981,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (blockModalCtrl.isOpen()) blockModalCtrl.close();
     if (exportModal && !exportModal.hidden) closeExportModal();
+    if (resetModal && !resetModal.hidden) closeResetModal();
     backupDropdown.hidden = true;
     return;
   }

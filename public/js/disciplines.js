@@ -190,7 +190,7 @@ export function createDisciplinesController(deps) {
                   ? 'is-review-l2'
                   : 'is-review-scheduled';
           revPills.push(
-            `<span class="stat-pill ${toneCls}">${diff <= 0 ? `Rev. ${shortTag}: hoje` : `Rev. ${shortTag}: ${escapeHtml(dateLabel)}`}</span>`,
+            `<span role="button" tabindex="0" class="stat-pill is-clickable-pill ${toneCls}" data-open-review-disc="${escapeHtml(activeDisc.id)}" data-open-review-stage="${escapeHtml(stg)}" title="Abrir esta etapa em Revisões">${diff <= 0 ? `Rev. ${shortTag}: hoje` : `Rev. ${shortTag}: ${escapeHtml(dateLabel)}`}</span>`,
           );
         }
         const revPillHtml = revPills.join('');
@@ -309,6 +309,13 @@ export function createDisciplinesController(deps) {
         else expandedModuleIds.add(m.id);
       }
       render();
+      return;
+    }
+
+    const revPill = e.target.closest('[data-open-review-disc]');
+    if (revPill) {
+      e.stopPropagation();
+      deps.onOpenReviews?.(revPill.dataset.openReviewDisc, revPill.dataset.openReviewStage);
       return;
     }
 

@@ -6,14 +6,19 @@ import {
   renderQuestionDifficultyChartMarkup,
   renderTimePieChartMarkup,
 } from './charts.js';
+import { parseIsoDateLocal } from './fsrs.js';
 import {
+  MONTH_SHORT,
   computeAnpecMetrics,
   computeEvolutionSeries,
+  computeFsrsQueue,
   computeQuestionDifficultyMetrics,
   computeStudyTimeSlices,
   computeWeekSummary,
   escapeHtml,
   formatMinutes,
+  getOrphanReviewQuestions,
+  getReviewScheduleSettings,
   getSwatch,
   getWeekDays,
 } from './state.js';
@@ -75,7 +80,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
   const phaseMeta = PANEL_PHASE_META[panelPhase] || PANEL_PHASE_META.all;
 
   const metrics = computeAnpecMetrics(state);
-  const { aprendendo, praticando, byDiscipline, reviewItems, strategy } = metrics;
+  const { aprendendo, praticando, byDiscipline, reviewItems, strategy, recentPace } = metrics;
   const { plannedStudyMins, actualStudyMins, plannedPersonalMins, weekDiscMins } = computeWeekSummary(state, weekStart);
 
   const chartState = getAnalyticsChartState(state, weekStart);
@@ -86,9 +91,35 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
   const evolution = computeEvolutionSeries(state);
   const diffMetrics = computeQuestionDifficultyMetrics(state, { phase: panelPhase });
 
+  const reviewSched = getReviewScheduleSettings(state);
+  const fsrsStageFilter = isAprendendo ? 'aprendendo' : 'all';
+  const fsrsQueue = computeFsrsQueue(state, { stage: fsrsStageFilter, disciplineId: 'all' });
+  const fsrsScopedDue = isPraticando
+    ? fsrsQueue.dueNow.filter((e) => e.stage !== 'aprendendo')
+    : fsrsQueue.dueNow;
+  const fsrsScopedUpcoming = isPraticando
+    ? fsrsQueue.upcoming7.filter((e) => e.stage !== 'aprendendo')
+    : fsrsQueue.upcoming7;
+  const flaggedQuestionsCount = (Array.isArray(state.questionLogs) ? state.questionLogs : []).filter(
+    (q) =>
+      q &&
+      q.includeInReview &&
+      (isAll || (isAprendendo ? q.phase === 'aprendendo' : q.phase !== 'aprendendo')),
+  ).length;
+  const orphanFlaggedCount = getOrphanReviewQuestions(state, {
+    disciplineId: 'all',
+    stage: isAprendendo ? 'aprendendo' : 'all',
+  }).reduce((acc, g) => acc + g.questions.length, 0);
+
   const scopedReviewItems = isAll
-    ? reviewItems
+    ? reviewSched.pauseAprendendo
+      ? reviewItems.filter(({ item }) => item.phase !== 'aprendendo')
+      : reviewItems
     : reviewItems.filter(({ item }) => item.phase === panelPhase);
+  const pausedManualAprendendoCount =
+    isAll && reviewSched.pauseAprendendo
+      ? reviewItems.filter(({ item }) => item.phase === 'aprendendo').length
+      : 0;
 
   const weeklyActivitiesGoal = Number(state.settings?.weeklyActivitiesGoal ?? 100);
   const weeklyQuestionsGoal = Number(state.settings?.weeklyQuestionsGoal ?? 100);
@@ -96,11 +127,20 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
   const apPct = aprendendo.includedCount > 0 ? Math.round((aprendendo.doneCount / aprendendo.includedCount) * 100) : 0;
   const prPct = praticando.includedCount > 0 ? Math.round((praticando.doneCount / praticando.includedCount) * 100) : 0;
 
+  const formatPaceLine = (actualRate, actualForecast, unit) => {
+    const win = recentPace?.windowWeeks || 1;
+    const winLabel = win === 1 ? 'última semana' : `últimas ${win} sem.`;
+    if (actualRate > 0) {
+      return `Ritmo real (${winLabel}): <strong>${actualRate} ${unit}/sem</strong> → <strong>${escapeHtml(actualForecast)}</strong>`;
+    }
+    return `Ritmo real (${winLabel}): <strong>0 ${unit}/sem</strong> · ${escapeHtml(actualForecast)}`;
+  };
+
   const aprendendoCardHtml = `
     <section class="analytics-panel phase-summary-card">
       <div class="phase-summary-head">
         <h2>Aprendendo (Aulas e atividades)</h2>
-        <span class="pill-badge tabular">Previsão: ${escapeHtml(aprendendo.forecastDate)}</span>
+        <span class="pill-badge tabular" title="Estimativa usando a meta configurada de atividades/semana">Meta: ${escapeHtml(aprendendo.forecastDate)}</span>
       </div>
       <div class="phase-kpi-row tabular">
         <div><div class="kpi-label">Incluídas</div><div class="kpi-value">${aprendendo.includedCount}</div></div>
@@ -109,6 +149,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
         <div><div class="kpi-label">Progresso</div><div class="kpi-value">${apPct}%</div></div>
       </div>
       <div class="progress-track"><div class="progress-fill" style="width:${apPct}%;background:var(--accent)"></div></div>
+      <div class="phase-actual-pace tabular">${formatPaceLine(aprendendo.actualWeeklyRate, aprendendo.actualForecastDate, 'ativ.')}</div>
     </section>
   `;
 
@@ -116,7 +157,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
     <section class="analytics-panel phase-summary-card">
       <div class="phase-summary-head">
         <h2>Praticando (Listas 1 e 2)</h2>
-        <span class="pill-badge tabular">Previsão: ${escapeHtml(praticando.forecastDate)}</span>
+        <span class="pill-badge tabular" title="Estimativa usando a meta configurada de questões/semana">Meta: ${escapeHtml(praticando.forecastDate)}</span>
       </div>
       <div class="phase-kpi-row tabular">
         <div><div class="kpi-label">Incluídas</div><div class="kpi-value">${praticando.includedCount}</div></div>
@@ -125,6 +166,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
         <div><div class="kpi-label">Progresso</div><div class="kpi-value">${prPct}%</div></div>
       </div>
       <div class="progress-track"><div class="progress-fill" style="width:${prPct}%;background:var(--apple-teal)"></div></div>
+      <div class="phase-actual-pace tabular">${formatPaceLine(praticando.actualWeeklyRate, praticando.actualForecastDate, 'quest.')}</div>
     </section>
   `;
 
@@ -141,6 +183,10 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
       const prDiscPct = dPr.includedCount > 0 ? Math.round((dPr.doneCount / dPr.includedCount) * 100) : 0;
       const wk = weekDiscMins.get(disc.id) || { planned: 0, actual: 0 };
       const goalHrs = Number(state.settings?.disciplineGoals?.[disc.id] ?? disc.defaultWeeklyGoalHours);
+      const goalMins = Math.max(1, goalHrs * 60);
+      const plannedGoalPct = Math.round((wk.planned / goalMins) * 100);
+      const actualGoalPct = Math.round((wk.actual / goalMins) * 100);
+      const goalTone = plannedGoalPct >= 100 ? 'is-met' : plannedGoalPct >= 60 ? 'is-mid' : 'is-low';
 
       const apBarHtml = `
         <div class="mini-progress-block">
@@ -166,9 +212,12 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
         <div class="anpec-disc-row">
           <div class="anpec-disc-name-col">
             <span class="disc-swatch" style="background:${sw.color}"></span>
-            <div>
+            <div class="anpec-disc-meta-stack">
               <div class="anpec-disc-name">${escapeHtml(disc.name)}</div>
-              <div class="tabular-muted">Semana: ${formatMinutes(wk.planned)} planejado · ${formatMinutes(wk.actual)} cronômetro</div>
+              <div class="tabular-muted">Semana: ${formatMinutes(wk.planned)} / ${goalHrs}h meta (<strong class="goal-pct-tag ${goalTone}">${plannedGoalPct}%</strong>) · ${formatMinutes(wk.actual)} cronômetro (${actualGoalPct}%)</div>
+              <div class="goal-mini-track" title="Planejado na semana vs. Meta h/sem">
+                <div class="goal-mini-fill ${goalTone}" style="width:${Math.min(100, plannedGoalPct)}%"></div>
+              </div>
             </div>
           </div>
 
@@ -194,12 +243,106 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
     })
     .join('');
 
+  const fsrsPreviewRows = [...fsrsScopedDue, ...fsrsScopedUpcoming].slice(0, 6);
+  const formatFsrsDueShort = (entry) => {
+    if (entry.daysUntilDue < 0) return `${Math.abs(entry.daysUntilDue)}d atrasado`;
+    if (entry.daysUntilDue === 0) return 'Hoje';
+    if (entry.daysUntilDue === 1) return 'Amanhã';
+    const dt = parseIsoDateLocal(entry.dueDate);
+    return dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : entry.dueDate;
+  };
+
+  const fsrsOverviewPanelHtml = `
+    <section class="analytics-panel">
+      <div class="chart-card-head">
+        <div>
+          <h2>${isAll ? 'Revisões espaçadas (FSRS)' : `Revisões FSRS — ${phaseMeta.label}`}</h2>
+          <p class="chart-sub">Status unificado dos módulos no ciclo FSRS e das questões marcadas para revisitar (★).</p>
+        </div>
+        <button type="button" class="primary-btn capsule-btn analytics-open-reviews-btn">Abrir Revisões</button>
+      </div>
+
+      <div class="fsrs-analytics-kpis tabular">
+        <div class="fsrs-mini-kpi">
+          <span class="kpi-label">Atrasadas / Hoje</span>
+          <strong class="${fsrsScopedDue.length > 0 ? 'is-diff-dificil' : ''}">${fsrsScopedDue.length}</strong>
+        </div>
+        <div class="fsrs-mini-kpi">
+          <span class="kpi-label">Próximos 7 dias</span>
+          <strong>${fsrsScopedUpcoming.length}</strong>
+        </div>
+        <div class="fsrs-mini-kpi">
+          <span class="kpi-label">No ciclo FSRS</span>
+          <strong>${fsrsQueue.totalScheduled}</strong>
+        </div>
+        <div class="fsrs-mini-kpi">
+          <span class="kpi-label">Retenção média</span>
+          <strong>${fsrsQueue.totalScheduled > 0 ? `${fsrsQueue.avgRetentionPct}%` : '—'}</strong>
+        </div>
+        <div class="fsrs-mini-kpi">
+          <span class="kpi-label">Questões marcadas ★</span>
+          <strong>${flaggedQuestionsCount}</strong>
+        </div>
+      </div>
+
+      ${
+        orphanFlaggedCount > 0
+          ? `<div class="fsrs-analytics-note">Há <strong>${orphanFlaggedCount}</strong> ${orphanFlaggedCount === 1 ? 'questão marcada ★' : 'questões marcadas ★'} em módulos que ainda não entraram no ciclo FSRS — confira em <em>Revisões</em>.</div>`
+          : ''
+      }
+
+      ${
+        fsrsPreviewRows.length === 0
+          ? `<div class="empty-state">${
+              fsrsQueue.totalScheduled === 0
+                ? 'Nenhum módulo está no ciclo FSRS neste recorte ainda. Conclua uma etapa em <strong>Conteúdo</strong> ou agende na aba <strong>Revisões</strong>.'
+                : 'Nenhuma revisão FSRS vencendo nos próximos 7 dias neste recorte.'
+            }</div>`
+          : `
+            <div class="review-list">
+              ${fsrsPreviewRows
+                .map((entry) => {
+                  const refs = Array.isArray(entry.reviewQuestions)
+                    ? Array.from(new Set(entry.reviewQuestions.map((q) => q.questionRef))).slice(0, 4)
+                    : [];
+                  const dueTone =
+                    entry.daysUntilDue < 0 ? 'is-overdue' : entry.daysUntilDue === 0 ? 'is-today' : 'is-upcoming';
+                  return `
+                    <div class="review-item-card">
+                      <div class="review-item-info">
+                        <span class="disc-swatch" style="background:${entry.color}"></span>
+                        <div>
+                          <div class="review-item-title">
+                            ${escapeHtml(entry.disc.name)} — <strong>${escapeHtml(entry.mod.name)}</strong>
+                            <span class="fsrs-stage-tag is-${escapeHtml(entry.stage)}">${escapeHtml(entry.stageMeta.pillLabel)}</span>
+                          </div>
+                          <div class="tabular-muted">
+                            Retenção estimada: ${entry.retrievabilityPct}%${refs.length > 0 ? ` · Rever ★: ${escapeHtml(refs.join(', '))}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div class="review-item-actions">
+                        <span class="fsrs-due-badge ${dueTone}">${escapeHtml(formatFsrsDueShort(entry))}</span>
+                        <button type="button" class="ghost-btn analytics-open-reviews-btn" data-open-review-date="${escapeHtml(entry.dueDate)}">Avaliar</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
+      }
+    </section>
+  `;
+
   const reviewHtml =
     scopedReviewItems.length === 0
       ? `<div class="empty-state">${
           isAll
-            ? 'Nenhuma aula ou lista marcada como <strong>Necessário rever</strong> ainda. Use o botão <em>Rever</em> ao estudar conteúdos que precisam de reforço.'
-            : `Nenhum item da fase <strong>${phaseMeta.label}</strong> marcado para revisão.`
+            ? pausedManualAprendendoCount > 0
+              ? `Nenhum item ativo marcado manualmente como <strong>Necessário rever</strong> (${pausedManualAprendendoCount} de Aprendendo oculto(s) enquanto o Aprendendo está pausado).`
+              : 'Nenhuma aula ou lista marcada manualmente como <strong>Necessário rever</strong>. Este marcador é opcional para reforço pontual fora do ciclo FSRS.'
+            : `Nenhum item da fase <strong>${phaseMeta.label}</strong> marcado manualmente como Necessário rever.`
         }</div>`
       : `
         <div class="review-list">
@@ -308,6 +451,23 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
       <span class="phase-scope-hint">${escapeHtml(phaseMeta.hint)}</span>
     </div>
 
+    ${
+      reviewSched.pauseAprendendo
+        ? `
+          <div class="fsrs-alert-banner is-info" role="status">
+            <div class="fsrs-alert-text">
+              <strong>Modo avançado ativo (Aprendendo pausado):</strong> as revisões FSRS estão focadas apenas em <strong>Praticando (Lista 1 e Lista 2)</strong>${
+                fsrsQueue.pausedAprendendoCount > 0
+                  ? ` (${fsrsQueue.pausedAprendendoCount} módulo(s) do Aprendendo preservados)`
+                  : ''
+              }.
+            </div>
+            <button type="button" class="ghost-btn fsrs-alert-btn analytics-open-reviews-btn">Gerenciar em Revisões</button>
+          </div>
+        `
+        : ''
+    }
+
     <!-- Strategy & Weekly Pace Controls -->
     <div class="analytics-panel strategy-strip">
       <div class="strategy-group">
@@ -404,10 +564,14 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
               <div class="kpi-value">${formatMinutes(plannedPersonalMins)}</div>
               <div class="kpi-sub">Descanso, treino e rotina</div>
             </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Marcados para revisão</div>
-              <div class="kpi-value">${reviewItems.length}</div>
-              <div class="kpi-sub">Itens sinalizados como rever</div>
+            <div class="kpi-card is-clickable-kpi analytics-open-reviews-btn" role="button" tabindex="0" title="Abrir aba Revisões FSRS">
+              <div class="kpi-label">Revisões FSRS hoje</div>
+              <div class="kpi-value ${fsrsQueue.dueCount > 0 ? 'is-diff-dificil' : ''}">${fsrsQueue.dueCount}</div>
+              <div class="kpi-sub">${
+                fsrsQueue.totalScheduled > 0
+                  ? `Retenção ${fsrsQueue.avgRetentionPct}% · ${flaggedQuestionsCount} questão(ões) ★`
+                  : `${flaggedQuestionsCount} questão(ões) ★ · ${scopedReviewItems.length} manual(is)`
+              }</div>
             </div>
           </div>
         `
@@ -510,9 +674,17 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
       <div class="anpec-disc-table">${disciplineRowsHtml}</div>
     </section>
 
-    <!-- Review Queue -->
+    <!-- Unified FSRS Review Overview -->
+    ${fsrsOverviewPanelHtml}
+
+    <!-- Manual Review Queue (Secondary) -->
     <section class="analytics-panel">
-      <h2>${isAll ? 'Fila de revisão (Necessário rever)' : `Fila de revisão — ${phaseMeta.label} (${scopedReviewItems.length})`}</h2>
+      <div class="chart-card-head">
+        <div>
+          <h2>${isAll ? `Aulas/listas marcadas manualmente ("Necessário rever" · ${scopedReviewItems.length})` : `Necessário rever — ${phaseMeta.label} (${scopedReviewItems.length})`}</h2>
+          <p class="chart-sub">Marcações pontuais feitas em Conteúdo (independentes do agendamento automático FSRS acima).</p>
+        </div>
+      </div>
       ${reviewHtml}
     </section>
   `;
@@ -586,6 +758,12 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
   container.querySelectorAll('.clear-review-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       callbacks.onClearReview(btn.dataset.itemId);
+    });
+  });
+
+  container.querySelectorAll('.analytics-open-reviews-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      callbacks.onOpenReviews?.(btn.dataset.openReviewDate || null);
     });
   });
 }

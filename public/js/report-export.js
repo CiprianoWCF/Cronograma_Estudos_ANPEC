@@ -2,6 +2,7 @@ import {
   renderDisciplineProgressSvg,
   renderEvolutionSvg,
   renderPriorityBreakdownMarkup,
+  renderQuestionDifficultyChartMarkup,
   renderTimePieChartMarkup,
 } from './charts.js';
 import { ANPEC_DISCIPLINES, escapeHtml, formatMinutes, getSwatch } from './state.js';
@@ -61,6 +62,9 @@ export async function exportReportPng(payload) {
     evoPhase,
     evoMode,
     weekSummary,
+    fsrsQueue,
+    questionDifficulty,
+    flaggedQuestionsCount = 0,
     sections,
   } = payload;
 
@@ -71,10 +75,18 @@ export async function exportReportPng(payload) {
 
   // Compute total height dynamically from selected sections
   let H = 128; // Header + bottom padding
-  if (sections.overview) H += 168 + GAP;
+  if (sections.overview) H += 186 + GAP;
   if (sections.timePie || sections.disciplineProgress) H += 276 + GAP;
   if (sections.priorities) H += 188 + GAP;
   if (sections.evolution) H += 286 + GAP;
+  if (sections.fsrsReviews && fsrsQueue) {
+    const fsrsRows = Math.min(5, (fsrsQueue.dueNow?.length || 0) + (fsrsQueue.upcoming7?.length || 0));
+    H += 136 + (fsrsRows > 0 ? 36 + fsrsRows * 24 : 32) + GAP;
+  }
+  if (sections.questionDifficulty && questionDifficulty) {
+    const hardShown = Math.min(4, questionDifficulty.hardestModules?.length || 0);
+    H += 156 + (hardShown > 0 ? 36 + hardShown * 24 : 28) + GAP;
+  }
   if (sections.weeklyAndReview) {
     const revShown = Math.min(6, metrics.reviewItems.length);
     H += 132 + (revShown > 0 ? 44 + revShown * 24 : 36) + GAP;
@@ -118,15 +130,15 @@ export async function exportReportPng(payload) {
   // 1. Overview
   if (sections.overview) {
     const cardW = (INNER_W - GAP) / 2;
-    const drawPhaseCard = (cx, title, stats, forecast, color) => {
-      drawRoundedRect(ctx, cx, y, cardW, 168, 12, '#FFFFFF', '#E3E7EF');
+    const drawPhaseCard = (cx, title, stats, forecast, color, unit) => {
+      drawRoundedRect(ctx, cx, y, cardW, 186, 12, '#FFFFFF', '#E3E7EF');
       ctx.fillStyle = '#161B26';
       ctx.font = '700 15px "Plus Jakarta Sans", -apple-system, sans-serif';
       ctx.fillText(title, cx + 18, y + 30);
 
       ctx.fillStyle = '#525E75';
       ctx.font = '600 11px "Plus Jakarta Sans", -apple-system, sans-serif';
-      ctx.fillText(`Previsão: ${forecast}`, cx + cardW - 145, y + 30);
+      ctx.fillText(`Meta: ${forecast}`, cx + cardW - 135, y + 30);
 
       const pct = stats.includedCount > 0 ? Math.round((stats.doneCount / stats.includedCount) * 100) : 0;
       const cols = [
@@ -154,13 +166,21 @@ export async function exportReportPng(payload) {
         const bp = b.included > 0 ? Math.round((b.done / b.included) * 100) : 0;
         ctx.fillStyle = '#525E75';
         ctx.font = '500 11px "Plus Jakarta Sans", -apple-system, sans-serif';
-        ctx.fillText(`${lbl}: ${b.done}/${b.included} (${bp}%)`, px, y + 142);
+        ctx.fillText(`${lbl}: ${b.done}/${b.included} (${bp}%)`, px, y + 140);
       });
+
+      ctx.fillStyle = '#78849A';
+      ctx.font = '500 11px "Plus Jakarta Sans", -apple-system, sans-serif';
+      const paceText =
+        stats.actualWeeklyRate > 0
+          ? `Ritmo real: ${stats.actualWeeklyRate} ${unit}/sem → ${stats.actualForecastDate}`
+          : `Ritmo real: 0 ${unit}/sem (${stats.actualForecastDate || 'Sem ritmo recente'})`;
+      ctx.fillText(paceText, cx + 18, y + 166);
     };
 
-    drawPhaseCard(PAD, 'Aprendendo (Atividades)', metrics.aprendendo, metrics.aprendendo.forecastDate, '#1D4ED8');
-    drawPhaseCard(PAD + cardW + GAP, 'Praticando (Questões)', metrics.praticando, metrics.praticando.forecastDate, '#0F766E');
-    y += 168 + GAP;
+    drawPhaseCard(PAD, 'Aprendendo (Atividades)', metrics.aprendendo, metrics.aprendendo.forecastDate, '#1D4ED8', 'ativ.');
+    drawPhaseCard(PAD + cardW + GAP, 'Praticando (Questões)', metrics.praticando, metrics.praticando.forecastDate, '#0F766E', 'quest.');
+    y += 186 + GAP;
   }
 
   // 2 & 3. Time Pie + Discipline Progress
@@ -384,6 +404,120 @@ export async function exportReportPng(payload) {
     y += 286 + GAP;
   }
 
+  // 5.5. FSRS Spaced Repetition Summary
+  if (sections.fsrsReviews && fsrsQueue) {
+    const fsrsList = [...(fsrsQueue.dueNow || []), ...(fsrsQueue.upcoming7 || [])].slice(0, 5);
+    const cardH = 136 + (fsrsList.length > 0 ? 36 + fsrsList.length * 24 : 32);
+    drawRoundedRect(ctx, PAD, y, INNER_W, cardH, 12, '#FFFFFF', '#E3E7EF');
+
+    ctx.fillStyle = '#161B26';
+    ctx.font = '700 15px "Plus Jakarta Sans", -apple-system, sans-serif';
+    const fsrsTitle = fsrsQueue.pauseAprendendo
+      ? 'Revisões espaçadas (FSRS — Aprendendo pausado)'
+      : 'Revisões espaçadas (FSRS)';
+    ctx.fillText(fsrsTitle, PAD + 18, y + 30);
+
+    const fsrsCols = [
+      ['Atrasadas / Hoje', String(fsrsQueue.dueCount || 0)],
+      ['Próximos 7 dias', String(fsrsQueue.upcoming7?.length || 0)],
+      ['No ciclo FSRS', String(fsrsQueue.totalScheduled || 0)],
+      ['Retenção média', fsrsQueue.totalScheduled > 0 ? `${fsrsQueue.avgRetentionPct}%` : '—'],
+      ['Questões ★', String(flaggedQuestionsCount)],
+    ];
+    fsrsCols.forEach(([lbl, val], idx) => {
+      const kx = PAD + 18 + idx * 172;
+      ctx.fillStyle = '#78849A';
+      ctx.font = '500 11px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText(lbl, kx, y + 60);
+      ctx.fillStyle = '#161B26';
+      ctx.font = '700 18px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText(val, kx, y + 84);
+    });
+
+    if (fsrsList.length === 0) {
+      ctx.fillStyle = '#78849A';
+      ctx.font = '500 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText('Nenhuma revisão FSRS vencendo hoje ou nos próximos 7 dias.', PAD + 18, y + 124);
+    } else {
+      ctx.fillStyle = '#525E75';
+      ctx.font = '700 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText('Próximas revisões FSRS:', PAD + 18, y + 118);
+      fsrsList.forEach((entry, idx) => {
+        const ry = y + 142 + idx * 24;
+        drawRoundedRect(ctx, PAD + 18, ry - 9, 8, 8, 2, entry.color || '#6155F5');
+        ctx.fillStyle = '#161B26';
+        ctx.font = '500 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+        const refs =
+          Array.isArray(entry.reviewQuestions) && entry.reviewQuestions.length > 0
+            ? ` · Rever ★: ${Array.from(new Set(entry.reviewQuestions.map((q) => q.questionRef))).slice(0, 3).join(', ')}`
+            : '';
+        const line = `${entry.disc.shortName} — ${entry.mod.name} (${entry.stageMeta.shortLabel}) · ${entry.dueDate.slice(5).split('-').reverse().join('/')} · Ret. ${entry.retrievabilityPct}%${refs}`;
+        ctx.fillText(line.slice(0, 108), PAD + 34, ry);
+      });
+    }
+
+    y += cardH + GAP;
+  }
+
+  // 5.6. Question Difficulty Map
+  if (sections.questionDifficulty && questionDifficulty) {
+    const hardMods = (questionDifficulty.hardestModules || []).slice(0, 4);
+    const cardH = 156 + (hardMods.length > 0 ? 36 + hardMods.length * 24 : 28);
+    drawRoundedRect(ctx, PAD, y, INNER_W, cardH, 12, '#FFFFFF', '#E3E7EF');
+
+    ctx.fillStyle = '#161B26';
+    ctx.font = '700 15px "Plus Jakarta Sans", -apple-system, sans-serif';
+    ctx.fillText('Mapa de dificuldade das questões ANPEC', PAD + 18, y + 30);
+
+    const qCols = [
+      ['Total registradas', String(questionDifficulty.total || 0), '#161B26'],
+      ['Difíceis', `${questionDifficulty.dificil || 0} (${questionDifficulty.dificilPct || 0}%)`, '#DC2626'],
+      ['Médias', `${questionDifficulty.media || 0} (${questionDifficulty.mediaPct || 0}%)`, '#D97706'],
+      ['Fáceis', `${questionDifficulty.facil || 0} (${questionDifficulty.facilPct || 0}%)`, '#059669'],
+    ];
+    qCols.forEach(([lbl, val, col], idx) => {
+      const kx = PAD + 18 + idx * 215;
+      ctx.fillStyle = '#78849A';
+      ctx.font = '500 11px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText(lbl, kx, y + 60);
+      ctx.fillStyle = col;
+      ctx.font = '700 18px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText(val, kx, y + 84);
+    });
+
+    if (questionDifficulty.total > 0) {
+      const barW = INNER_W - 36;
+      const barY = y + 102;
+      const dW = (barW * (questionDifficulty.dificilPct || 0)) / 100;
+      const mW = (barW * (questionDifficulty.mediaPct || 0)) / 100;
+      const fW = Math.max(0, barW - dW - mW);
+      drawRoundedRect(ctx, PAD + 18, barY, barW, 10, 5, '#EEF1F5');
+      if (dW > 0) { ctx.fillStyle = '#DC2626'; ctx.fillRect(PAD + 18, barY, dW, 10); }
+      if (mW > 0) { ctx.fillStyle = '#F59E0B'; ctx.fillRect(PAD + 18 + dW, barY, mW, 10); }
+      if (fW > 0) { ctx.fillStyle = '#10B981'; ctx.fillRect(PAD + 18 + dW + mW, barY, fW, 10); }
+    }
+
+    if (hardMods.length === 0) {
+      ctx.fillStyle = '#78849A';
+      ctx.font = '500 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText('Nenhuma questão classificada ainda na aba Questões.', PAD + 18, y + 144);
+    } else {
+      ctx.fillStyle = '#525E75';
+      ctx.font = '700 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+      ctx.fillText('Módulos com maior concentração de dificuldade:', PAD + 18, y + 138);
+      hardMods.forEach((m, idx) => {
+        const ry = y + 162 + idx * 24;
+        drawRoundedRect(ctx, PAD + 18, ry - 9, 8, 8, 2, m.color);
+        ctx.fillStyle = '#161B26';
+        ctx.font = '500 12px "Plus Jakarta Sans", -apple-system, sans-serif';
+        const line = `${m.disc.shortName} — ${m.mod.name}: ${m.dificil} dif. (${m.dificilPct}%) · ${m.media} méd. · ${m.facil} fác. (total ${m.total})`;
+        ctx.fillText(line.slice(0, 108), PAD + 34, ry);
+      });
+    }
+
+    y += cardH + GAP;
+  }
+
   // 6. Weekly & Review
   if (sections.weeklyAndReview) {
     const revShown = metrics.reviewItems.slice(0, 6);
@@ -464,6 +598,9 @@ export function buildPrintReportHtml(payload) {
     evoPhase,
     evoMode,
     weekSummary,
+    fsrsQueue,
+    questionDifficulty,
+    flaggedQuestionsCount = 0,
     sections,
   } = payload;
 
@@ -473,12 +610,20 @@ export function buildPrintReportHtml(payload) {
   let blocksHtml = '';
 
   if (sections.overview) {
+    const apPace =
+      metrics.aprendendo.actualWeeklyRate > 0
+        ? `Ritmo real: ${metrics.aprendendo.actualWeeklyRate} ativ./sem → ${escapeHtml(metrics.aprendendo.actualForecastDate)}`
+        : `Ritmo real: 0 ativ./sem (${escapeHtml(metrics.aprendendo.actualForecastDate || 'Sem ritmo recente')})`;
+    const prPace =
+      metrics.praticando.actualWeeklyRate > 0
+        ? `Ritmo real: ${metrics.praticando.actualWeeklyRate} quest./sem → ${escapeHtml(metrics.praticando.actualForecastDate)}`
+        : `Ritmo real: 0 quest./sem (${escapeHtml(metrics.praticando.actualForecastDate || 'Sem ritmo recente')})`;
     blocksHtml += `
       <div class="print-two-col">
         <section class="print-card">
           <div class="print-card-head">
             <h2>Aprendendo (Atividades)</h2>
-            <span class="pill-badge tabular">Previsão: ${escapeHtml(metrics.aprendendo.forecastDate)}</span>
+            <span class="pill-badge tabular">Meta: ${escapeHtml(metrics.aprendendo.forecastDate)}</span>
           </div>
           <div class="phase-kpi-row tabular">
             <div><div class="kpi-label">Incluídas</div><div class="kpi-value">${metrics.aprendendo.includedCount}</div></div>
@@ -487,12 +632,13 @@ export function buildPrintReportHtml(payload) {
             <div><div class="kpi-label">Progresso</div><div class="kpi-value">${apPct}%</div></div>
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${apPct}%;background:#1D4ED8"></div></div>
+          <p class="tabular-muted" style="margin:8px 0 0;font-size:11px">${apPace}</p>
         </section>
 
         <section class="print-card">
           <div class="print-card-head">
             <h2>Praticando (Listas)</h2>
-            <span class="pill-badge tabular">Previsão: ${escapeHtml(metrics.praticando.forecastDate)}</span>
+            <span class="pill-badge tabular">Meta: ${escapeHtml(metrics.praticando.forecastDate)}</span>
           </div>
           <div class="phase-kpi-row tabular">
             <div><div class="kpi-label">Incluídas</div><div class="kpi-value">${metrics.praticando.includedCount}</div></div>
@@ -501,6 +647,7 @@ export function buildPrintReportHtml(payload) {
             <div><div class="kpi-label">Progresso</div><div class="kpi-value">${prPct}%</div></div>
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${prPct}%;background:#0F766E"></div></div>
+          <p class="tabular-muted" style="margin:8px 0 0;font-size:11px">${prPace}</p>
         </section>
       </div>
     `;
@@ -549,6 +696,62 @@ export function buildPrintReportHtml(payload) {
           <h2>Evolução semanal — ${escapeHtml(evoLabel)}</h2>
         </div>
         ${renderEvolutionSvg(evolution, { phase: evoPhase, mode: evoMode })}
+      </section>
+    `;
+  }
+
+  if (sections.fsrsReviews && fsrsQueue) {
+    const fsrsRows = [...(fsrsQueue.dueNow || []), ...(fsrsQueue.upcoming7 || [])]
+      .slice(0, 8)
+      .map((entry) => {
+        const refs =
+          Array.isArray(entry.reviewQuestions) && entry.reviewQuestions.length > 0
+            ? ` <em>(Rever ★: ${escapeHtml(Array.from(new Set(entry.reviewQuestions.map((q) => q.questionRef))).slice(0, 4).join(', '))})</em>`
+            : '';
+        return `<li><strong>${escapeHtml(entry.disc.name)}</strong> — ${escapeHtml(entry.mod.name)} (${escapeHtml(entry.stageMeta.shortLabel)}): venc. ${escapeHtml(entry.dueDate.slice(5).split('-').reverse().join('/'))} · retenção ${entry.retrievabilityPct}%${refs}</li>`;
+      })
+      .join('');
+    blocksHtml += `
+      <section class="print-card">
+        <div class="print-card-head">
+          <h2>Revisões espaçadas (FSRS)${fsrsQueue.pauseAprendendo ? ' — Aprendendo pausado' : ''}</h2>
+          <span class="tabular-muted">Questões marcadas ★: ${flaggedQuestionsCount}</span>
+        </div>
+        <div class="phase-kpi-row tabular">
+          <div><div class="kpi-label">Atrasadas / Hoje</div><div class="kpi-value">${fsrsQueue.dueCount || 0}</div></div>
+          <div><div class="kpi-label">Próximos 7 dias</div><div class="kpi-value">${fsrsQueue.upcoming7?.length || 0}</div></div>
+          <div><div class="kpi-label">No ciclo FSRS</div><div class="kpi-value">${fsrsQueue.totalScheduled || 0}</div></div>
+          <div><div class="kpi-label">Retenção média</div><div class="kpi-value">${fsrsQueue.totalScheduled > 0 ? `${fsrsQueue.avgRetentionPct}%` : '—'}</div></div>
+        </div>
+        ${
+          fsrsRows
+            ? `<ul class="print-review-list">${fsrsRows}</ul>`
+            : '<p class="tabular-muted">Nenhuma revisão FSRS vencendo hoje ou nos próximos 7 dias.</p>'
+        }
+      </section>
+    `;
+  }
+
+  if (sections.questionDifficulty && questionDifficulty) {
+    const hardRows = (questionDifficulty.hardestModules || [])
+      .slice(0, 6)
+      .map(
+        (m) =>
+          `<li><strong>${escapeHtml(m.disc.name)}</strong> — ${escapeHtml(m.mod.name)}: ${m.dificil} difíceis (${m.dificilPct}%), ${m.media} médias, ${m.facil} fáceis (total ${m.total})</li>`,
+      )
+      .join('');
+    blocksHtml += `
+      <section class="print-card">
+        <div class="print-card-head">
+          <h2>Mapa de dificuldade nas questões ANPEC</h2>
+          <span class="tabular-muted">Total: ${questionDifficulty.total || 0} · Difíceis: ${questionDifficulty.dificilPct || 0}% · Médias: ${questionDifficulty.mediaPct || 0}% · Fáceis: ${questionDifficulty.facilPct || 0}%</span>
+        </div>
+        ${renderQuestionDifficultyChartMarkup(questionDifficulty)}
+        ${
+          hardRows
+            ? `<ul class="print-review-list">${hardRows}</ul>`
+            : '<p class="tabular-muted">Nenhuma questão classificada na aba Questões.</p>'
+        }
       </section>
     `;
   }

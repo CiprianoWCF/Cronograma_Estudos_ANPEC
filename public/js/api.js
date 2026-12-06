@@ -99,6 +99,7 @@ const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_DISCIPLINES = new Set(['mat', 'est', 'micro', 'macro']);
 const VALID_PHASES = new Set(['aprendendo', 'praticando']);
+const VALID_STAGES = new Set(['aprendendo', 'praticando_l1', 'praticando_l2']);
 const VALID_DIFFICULTIES = new Set(['facil', 'media', 'dificil']);
 
 function isPlainObject(value) {
@@ -112,6 +113,7 @@ function isValidQuestionLog(entry) {
   if (!VALID_DISCIPLINES.has(entry.disciplineId)) return false;
   if (typeof entry.moduleId !== 'string' || entry.moduleId.length === 0 || entry.moduleId.length > 64) return false;
   if (!VALID_PHASES.has(entry.phase)) return false;
+  if (entry.stage !== undefined && !VALID_STAGES.has(entry.stage)) return false;
   if (typeof entry.questionRef !== 'string' || entry.questionRef.trim().length === 0 || entry.questionRef.length > 80) return false;
   if (!VALID_DIFFICULTIES.has(entry.difficulty)) return false;
   if (
@@ -121,6 +123,9 @@ function isValidQuestionLog(entry) {
     return false;
   }
   if (entry.note !== undefined && (typeof entry.note !== 'string' || entry.note.length > 500)) {
+    return false;
+  }
+  if (entry.includeInReview !== undefined && typeof entry.includeInReview !== 'boolean') {
     return false;
   }
   return true;

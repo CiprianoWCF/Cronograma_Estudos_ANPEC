@@ -1,4 +1,4 @@
-import { getDisciplineById } from './state.js';
+import { escapeHtml, getDisciplineById, slotToTime, toISODate } from './state.js';
 import {
   computeElapsedSeconds,
   createTimerChannel,
@@ -18,9 +18,11 @@ export function createTimerController(deps) {
   const displayEl = document.getElementById('timer-display');
   const playPauseBtn = document.getElementById('timer-play-pause-btn');
   const resetBtn = document.getElementById('timer-reset-btn');
+  const freeTargetSelect = document.getElementById('timer-free-target');
   const logBtn = document.getElementById('timer-log-btn');
   const closeBtn = document.getElementById('timer-close-btn');
   const modeBtns = Array.from(timerBar.querySelectorAll('.mode-chip'));
+  let lastFreeTargetSignature = '';
 
   let state = readTimerSnapshot();
   let intervalId = null;
@@ -101,7 +103,39 @@ export function createTimerController(deps) {
     }
 
     const elapsed = getElapsedSeconds();
-    logBtn.hidden = !state.linkedBlockId || elapsed < 60;
+    const isFreeSession = !state.linkedBlockId;
+    const canLog = elapsed >= 60;
+    logBtn.hidden = !canLog;
+    logBtn.textContent = isFreeSession ? 'Salvar na grade' : 'Registrar tempo';
+
+    if (freeTargetSelect) {
+      const showPicker = isFreeSession && canLog;
+      freeTargetSelect.hidden = !showPicker;
+      if (showPicker) {
+        const todayIso = toISODate(new Date());
+        const todayStudyBlocks = (appState?.blocks || [])
+          .filter((b) => b.date === todayIso && b.kind !== 'personal')
+          .sort((a, b) => a.startSlot - b.startSlot);
+        const sig = todayStudyBlocks.map((b) => `${b.id}:${b.startSlot}:${b.title || ''}`).join('|');
+        if (sig !== lastFreeTargetSignature) {
+          const prevVal = freeTargetSelect.value || '__new__';
+          lastFreeTargetSignature = sig;
+          freeTargetSelect.innerHTML = [
+            '<option value="__new__">Novo bloco hoje</option>',
+            ...todayStudyBlocks.map(
+              (b) =>
+                `<option value="${escapeHtml(b.id)}">${slotToTime(b.startSlot)} · ${escapeHtml(getBlockTitle(b))}</option>`,
+            ),
+          ].join('');
+          if (todayStudyBlocks.some((b) => b.id === prevVal)) {
+            freeTargetSelect.value = prevVal;
+          } else {
+            freeTargetSelect.value = '__new__';
+          }
+        }
+      }
+    }
+
     triggerBtn.classList.toggle('is-running', state.running);
     triggerText.textContent = state.running || elapsed > 0 ? clockStr : 'Cronômetro';
   }
@@ -180,11 +214,19 @@ export function createTimerController(deps) {
 
   function logElapsedToBlock() {
     const elapsed = getElapsedSeconds();
-    if (!state.linkedBlockId || elapsed < 60) return;
+    if (elapsed < 60) return;
     const mins = Math.max(1, Math.round(elapsed / 60));
-    deps.onLogMinutes(state.linkedBlockId, mins);
-    reset();
-    deps.onNotify(`+${mins} min registrados no bloco.`);
+    if (state.linkedBlockId) {
+      deps.onLogMinutes(state.linkedBlockId, mins);
+      reset();
+      deps.onNotify(`+${mins} min registrados no bloco.`);
+      return;
+    }
+    const chosenTarget = freeTargetSelect?.value || '__new__';
+    if (typeof deps.onLogFreeSession === 'function') {
+      deps.onLogFreeSession(mins, chosenTarget === '__new__' ? null : chosenTarget);
+      reset();
+    }
   }
 
   function openForBlock(blockId) {

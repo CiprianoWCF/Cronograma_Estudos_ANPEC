@@ -231,6 +231,7 @@
         <div class="timer-bar-right">
           <button id="timer-play-pause-btn" type="button" class="primary-btn capsule-btn">Iniciar</button>
           <button id="timer-reset-btn" type="button" class="ghost-btn">Zerar</button>
+          <select id="timer-free-target" class="select-input timer-free-target" hidden aria-label="Destino da sessão livre"></select>
           <button id="timer-log-btn" type="button" class="ghost-btn" hidden>Registrar tempo</button>
           <button id="timer-close-btn" type="button" class="icon-btn" aria-label="Fechar cronômetro" title="Fechar">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -382,8 +383,16 @@
                 <span>Evolução semanal de atividades e questões</span>
               </label>
               <label class="export-check-row">
+                <input type="checkbox" name="section" value="fsrsReviews" checked />
+                <span>Revisões espaçadas (FSRS) e questões marcadas ★</span>
+              </label>
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="questionDifficulty" checked />
+                <span>Mapa de dificuldade das questões ANPEC</span>
+              </label>
+              <label class="export-check-row">
                 <input type="checkbox" name="section" value="weeklyAndReview" checked />
-                <span>Indicadores da semana e fila de revisão</span>
+                <span>Indicadores da semana e revisões manuais</span>
               </label>
             </div>
           </div>
@@ -393,6 +402,46 @@
             <div class="modal-footer-right">
               <button id="export-png-btn" type="button" class="ghost-btn">Baixar PNG</button>
               <button id="export-pdf-btn" type="button" class="primary-btn">Salvar PDF</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Reset Progress Options -->
+    <div id="reset-progress-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
+      <div class="modal-panel modal-panel-sm">
+        <div class="modal-header">
+          <div>
+            <h2 id="reset-modal-title" class="modal-title">Zerar dados de estudo</h2>
+            <p class="modal-subtitle">Escolha exatamente o que deseja limpar. Os blocos da grade semanal permanecem preservados.</p>
+          </div>
+          <button id="close-reset-modal-btn" type="button" class="icon-btn" aria-label="Fechar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <form id="reset-progress-form" class="modal-body">
+          <div class="export-checklist">
+            <label class="export-check-row">
+              <input id="reset-opt-progress" type="checkbox" checked />
+              <span>Progresso de aulas, listas e evolução semanal</span>
+            </label>
+            <label class="export-check-row">
+              <input id="reset-opt-reviews" type="checkbox" checked />
+              <span>Ciclo de revisões FSRS (cartões e blocos automáticos de revisão)</span>
+            </label>
+            <label class="export-check-row">
+              <input id="reset-opt-questions" type="checkbox" />
+              <span>Histórico de questões cadastradas e dificuldades</span>
+            </label>
+          </div>
+          <div class="modal-footer">
+            <button id="cancel-reset-modal-btn" type="button" class="ghost-btn">Cancelar</button>
+            <div class="modal-footer-right">
+              <button type="submit" class="danger-btn">Confirmar limpeza</button>
             </div>
           </div>
         </form>

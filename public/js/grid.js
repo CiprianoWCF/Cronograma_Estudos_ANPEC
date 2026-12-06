@@ -1,4 +1,6 @@
 import {
+  REVIEW_STAGE_LIST,
+  REVIEW_STAGE_META,
   computeFsrsQueue,
   escapeHtml,
   formatMinutes,
@@ -7,6 +9,7 @@ import {
   getItemProgress,
   getItemRef,
   getModuleById,
+  getModuleReviewCard,
   getModuleReviewQuestions,
   getSwatch,
   getWeekDays,
@@ -59,9 +62,27 @@ function buildPreviewPopoverHtml(block, state) {
           const modTitle = mod ? `${disc?.name || ''} — ${mod.name}` : disc?.name || 'Disciplina';
           const itemIds = Array.isArray(entry.itemIds) ? entry.itemIds : [];
 
+          const activeStagesHtml = block.isReviewBlock
+            ? (() => {
+                const tags = [];
+                for (const stg of REVIEW_STAGE_LIST) {
+                  const card = getModuleReviewCard(state, entry.moduleId, stg);
+                  if (!card?.dueDate) continue;
+                  tags.push(
+                    `<span class="preview-review-stage-pill">${escapeHtml(REVIEW_STAGE_META[stg]?.shortLabel || stg)} · ${escapeHtml(card.dueDate.slice(5).split('-').reverse().join('/'))}</span>`,
+                  );
+                }
+                return tags.length > 0
+                  ? `<div class="preview-review-stages">${tags.join('')}</div>`
+                  : '<div class="preview-empty-module">Revisão FSRS do módulo</div>';
+              })()
+            : '';
+
           const lessonsHtml =
             itemIds.length === 0
-              ? '<div class="preview-empty-module">Módulo inteiro (sem aulas específicas selecionadas)</div>'
+              ? block.isReviewBlock
+                ? activeStagesHtml
+                : '<div class="preview-empty-module">Módulo inteiro (sem aulas específicas selecionadas)</div>'
               : `<ul class="preview-lesson-list">
                   ${itemIds
                     .map((id) => {
@@ -158,6 +179,7 @@ function buildPreviewPopoverHtml(block, state) {
     </div>
     <div class="preview-footer">
       <button type="button" class="ghost-btn preview-edit-btn">Editar bloco</button>
+      ${block.isReviewBlock ? '<button type="button" class="ghost-btn preview-reviews-btn">Avaliar em Revisões</button>' : ''}
       <button type="button" class="primary-btn preview-timer-btn">Cronômetro</button>
     </div>
   `;
@@ -216,6 +238,15 @@ function toggleBlockPreview(block, btnEl, state, gridContainer, callbacks) {
       const id = block.id;
       closeBlockPreview();
       callbacks.onEditBlock(id);
+      return;
+    }
+
+    if (ev.target.closest('.preview-reviews-btn')) {
+      const targetDate = block.date;
+      closeBlockPreview();
+      if (callbacks.onOpenReviews) {
+        callbacks.onOpenReviews(targetDate);
+      }
       return;
     }
 
@@ -625,11 +656,12 @@ export function renderWeeklyGrid(container, ctx) {
     onUpdateBlockTiming,
     onStartTimerForBlock,
     onItemAction,
+    onOpenReviews,
   });
 }
 
 function attachGridInteractions(container, opts) {
-  const { state, minSlot, maxSlot, onCreateRange, onEditBlock, onUpdateBlockTiming, onStartTimerForBlock, onItemAction } = opts;
+  const { state, minSlot, maxSlot, onCreateRange, onEditBlock, onUpdateBlockTiming, onStartTimerForBlock, onItemAction, onOpenReviews } = opts;
   const dayColumns = Array.from(container.querySelectorAll('.day-column'));
 
   function clientYToSlot(columnEl, clientY) {
@@ -713,7 +745,7 @@ function attachGridInteractions(container, opts) {
       const blockId = btn.dataset.previewBlock;
       const block = state.blocks.find((b) => b.id === blockId);
       if (!block) return;
-      toggleBlockPreview(block, btn, state, container, { onEditBlock, onStartTimerForBlock, onItemAction });
+      toggleBlockPreview(block, btn, state, container, { onEditBlock, onStartTimerForBlock, onItemAction, onOpenReviews });
     });
   }
 

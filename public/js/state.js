@@ -161,10 +161,59 @@ export function computeForecastDate(pendingCount, weeklyRate) {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+export function computeRecentWeeklyPace(state, weeks = 4) {
+  const currentMonday = getWeekStart(new Date());
+  const history = state?.history && typeof state.history === 'object' ? state.history : {};
+  const validWeekDates = Object.keys(history)
+    .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+    .map((k) => parseLocalDate(k))
+    .filter((d) => !Number.isNaN(d.getTime()) && d <= currentMonday)
+    .sort((a, b) => a - b);
+
+  const windowIsos = [];
+  for (let i = 0; i < weeks; i += 1) {
+    windowIsos.push(toISODate(addDays(currentMonday, -7 * i)));
+  }
+
+  let apSum = 0;
+  let prSum = 0;
+  let activeApWeeks = 0;
+  let activePrWeeks = 0;
+
+  for (const iso of windowIsos) {
+    const wk = history[iso];
+    if (!wk || typeof wk !== 'object') continue;
+    const apTotal = Object.values(wk.aprendendo || {}).reduce((acc, v) => acc + Math.max(0, Number(v || 0)), 0);
+    const prTotal = Object.values(wk.praticando || {}).reduce((acc, v) => acc + Math.max(0, Number(v || 0)), 0);
+    apSum += apTotal;
+    prSum += prTotal;
+    if (apTotal > 0) activeApWeeks += 1;
+    if (prTotal > 0) activePrWeeks += 1;
+  }
+
+  let elapsedSpanWeeks = 1;
+  if (validWeekDates.length > 0) {
+    const earliest = validWeekDates[0];
+    const diffWeeks = Math.floor((currentMonday.getTime() - earliest.getTime()) / (7 * 86400000)) + 1;
+    elapsedSpanWeeks = Math.max(1, Math.min(weeks, diffWeeks));
+  }
+
+  return {
+    windowWeeks: elapsedSpanWeeks,
+    aprendendoTotal: apSum,
+    praticandoTotal: prSum,
+    aprendendoWeeklyRate: apSum > 0 ? Number((apSum / elapsedSpanWeeks).toFixed(1)) : 0,
+    praticandoWeeklyRate: prSum > 0 ? Number((prSum / elapsedSpanWeeks).toFixed(1)) : 0,
+    activeApWeeks,
+    activePrWeeks,
+  };
+}
+
 export function computeAnpecMetrics(state) {
   const strategy = state.settings?.strategy || 'extensivo';
   const weeklyActivitiesGoal = Number(state.settings?.weeklyActivitiesGoal ?? 100);
   const weeklyQuestionsGoal = Number(state.settings?.weeklyQuestionsGoal ?? 100);
+  const recentPace = computeRecentWeeklyPace(state, 4);
 
   const emptyPhase = () => ({
     totalItems: 0,
@@ -233,9 +282,24 @@ export function computeAnpecMetrics(state) {
   praticando.pendingCount = Math.max(0, praticando.includedCount - praticando.doneCount);
   aprendendo.forecastDate = computeForecastDate(aprendendo.pendingCount, weeklyActivitiesGoal);
   praticando.forecastDate = computeForecastDate(praticando.pendingCount, weeklyQuestionsGoal);
+  aprendendo.actualWeeklyRate = recentPace.aprendendoWeeklyRate;
+  praticando.actualWeeklyRate = recentPace.praticandoWeeklyRate;
+  aprendendo.actualForecastDate =
+    aprendendo.pendingCount <= 0
+      ? 'Concluído'
+      : recentPace.aprendendoWeeklyRate > 0
+        ? computeForecastDate(aprendendo.pendingCount, recentPace.aprendendoWeeklyRate)
+        : 'Sem ritmo recente';
+  praticando.actualForecastDate =
+    praticando.pendingCount <= 0
+      ? 'Concluído'
+      : recentPace.praticandoWeeklyRate > 0
+        ? computeForecastDate(praticando.pendingCount, recentPace.praticandoWeeklyRate)
+        : 'Sem ritmo recente';
 
   return {
     strategy,
+    recentPace,
     aprendendo,
     praticando,
     byDiscipline,
@@ -386,6 +450,8 @@ export function computeEvolutionSeries(state) {
 export function computeStudyTimeSlices(state, weekStart, { scope = 'week', source = 'planned' } = {}) {
   const weekDateSet = scope === 'week' ? new Set(getWeekDays(weekStart).map((d) => d.iso)) : null;
   const minsMap = new Map(ANPEC_DISCIPLINES.map((d) => [d.id, 0]));
+  let reviewMinutes = 0;
+  let unassignedMinutes = 0;
   let totalMinutes = 0;
 
   for (const block of state.blocks || []) {
@@ -395,15 +461,24 @@ export function computeStudyTimeSlices(state, weekStart, { scope = 'week', sourc
     const mins = source === 'actual' ? Math.max(0, Number(block.actualMinutes || 0)) : getBlockPlannedMinutes(block);
     if (mins <= 0) continue;
 
-    const entries = Array.isArray(block.entries) ? block.entries : [];
-    if (entries.length === 0) continue;
+    if (block.isReviewBlock) {
+      reviewMinutes += mins;
+      totalMinutes += mins;
+      continue;
+    }
 
-    const share = mins / entries.length;
-    for (const en of entries) {
-      if (minsMap.has(en.disciplineId)) {
-        minsMap.set(en.disciplineId, minsMap.get(en.disciplineId) + share);
-        totalMinutes += share;
-      }
+    const entries = Array.isArray(block.entries) ? block.entries : [];
+    const validEntries = entries.filter((en) => minsMap.has(en?.disciplineId));
+    if (validEntries.length === 0) {
+      unassignedMinutes += mins;
+      totalMinutes += mins;
+      continue;
+    }
+
+    const share = mins / validEntries.length;
+    for (const en of validEntries) {
+      minsMap.set(en.disciplineId, minsMap.get(en.disciplineId) + share);
+      totalMinutes += share;
     }
   }
 
@@ -414,7 +489,27 @@ export function computeStudyTimeSlices(state, weekStart, { scope = 'week', sourc
     return { disc, color: sw.color, minutes, pct };
   });
 
-  return { totalMinutes, slices };
+  if (reviewMinutes > 0) {
+    slices.push({
+      disc: { id: 'review', shortName: 'Rev.', name: 'Revisão FSRS' },
+      color: '#6155F5',
+      minutes: reviewMinutes,
+      pct: totalMinutes > 0 ? Math.round((reviewMinutes / totalMinutes) * 100) : 0,
+      isMetaSlice: true,
+    });
+  }
+
+  if (unassignedMinutes > 0) {
+    slices.push({
+      disc: { id: 'general', shortName: 'Geral', name: 'Estudo geral' },
+      color: '#8E98AB',
+      minutes: unassignedMinutes,
+      pct: totalMinutes > 0 ? Math.round((unassignedMinutes / totalMinutes) * 100) : 0,
+      isMetaSlice: true,
+    });
+  }
+
+  return { totalMinutes, reviewMinutes, unassignedMinutes, slices };
 }
 
 export function computeWeekSummary(state, weekStart) {
@@ -424,6 +519,10 @@ export function computeWeekSummary(state, weekStart) {
   let plannedStudyMins = 0;
   let actualStudyMins = 0;
   let plannedPersonalMins = 0;
+  let reviewPlannedMins = 0;
+  let reviewActualMins = 0;
+  let unassignedPlannedMins = 0;
+  let unassignedActualMins = 0;
   const weekDiscMins = new Map(ANPEC_DISCIPLINES.map((d) => [d.id, { planned: 0, actual: 0 }]));
 
   for (const block of weekBlocks) {
@@ -434,22 +533,37 @@ export function computeWeekSummary(state, weekStart) {
     } else {
       plannedStudyMins += planned;
       actualStudyMins += actual;
+      if (block.isReviewBlock) {
+        reviewPlannedMins += planned;
+        reviewActualMins += actual;
+      }
       const entries = Array.isArray(block.entries) ? block.entries : [];
-      if (entries.length > 0) {
-        const shareP = planned / entries.length;
-        const shareA = actual / entries.length;
-        for (const en of entries) {
+      const validEntries = entries.filter((en) => weekDiscMins.has(en?.disciplineId));
+      if (validEntries.length > 0) {
+        const shareP = planned / validEntries.length;
+        const shareA = actual / validEntries.length;
+        for (const en of validEntries) {
           const row = weekDiscMins.get(en.disciplineId);
-          if (row) {
-            row.planned += shareP;
-            row.actual += shareA;
-          }
+          row.planned += shareP;
+          row.actual += shareA;
         }
+      } else if (!block.isReviewBlock) {
+        unassignedPlannedMins += planned;
+        unassignedActualMins += actual;
       }
     }
   }
 
-  return { plannedStudyMins, actualStudyMins, plannedPersonalMins, weekDiscMins };
+  return {
+    plannedStudyMins,
+    actualStudyMins,
+    plannedPersonalMins,
+    reviewPlannedMins,
+    reviewActualMins,
+    unassignedPlannedMins,
+    unassignedActualMins,
+    weekDiscMins,
+  };
 }
 
 /**
@@ -663,7 +777,7 @@ export function getReviewScheduleSettings(state) {
   const enabled = raw.enabled !== undefined ? Boolean(raw.enabled) : DEFAULT_REVIEW_SCHEDULE.enabled;
   const weekdayIndex =
     raw.weekdayIndex === 'auto' ||
-    (Number.isInteger(raw.weekdayIndex) && raw.weekdayIndex >= 0 && raw.weekdayIndex <= 4)
+    (Number.isInteger(raw.weekdayIndex) && raw.weekdayIndex >= 0 && raw.weekdayIndex <= 6)
       ? raw.weekdayIndex
       : DEFAULT_REVIEW_SCHEDULE.weekdayIndex;
   const shift = raw.shift === 'morning' || raw.shift === 'afternoon' ? raw.shift : DEFAULT_REVIEW_SCHEDULE.shift;
@@ -844,7 +958,7 @@ export function ensureModuleStageFsrsOnProgress(
     initialRating: FSRS_RATINGS.GOOD,
   });
   const key = makeModuleReviewKey(moduleId, normStage);
-  state.moduleReviews[key] = { ...initial, lastRating: FSRS_RATINGS.GOOD };
+  state.moduleReviews[key] = { ...initial, lastRating: FSRS_RATINGS.GOOD, autoCreated: true };
   return {
     created: true,
     stage: normStage,
@@ -898,17 +1012,208 @@ export function removeModuleFromFsrs(state, moduleId, stage = REVIEW_STAGES.APRE
   return removed;
 }
 
-export function getModuleReviewQuestions(state, disciplineId, moduleId) {
+export function cleanupOrphanAutoFsrsOnProgressDrop(state, moduleId, stage = REVIEW_STAGES.APRENDENDO) {
+  const ref = getModuleRefById(moduleId);
+  const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+  if (!ref || !moduleHasReviewStage(ref.mod, normStage)) return false;
+  const existing = getModuleReviewCard(state, moduleId, normStage);
+  if (!existing) return false;
+  // Only auto-remove if the card was auto-created upon completion and never manually rated by the user
+  if (!existing.autoCreated) return false;
+  const strategy = state?.settings?.strategy || 'extensivo';
+  const stats = getModuleStageStats(state, ref.mod, normStage, strategy);
+  if (stats.isComplete) return false;
+  return removeModuleFromFsrs(state, moduleId, normStage);
+}
+
+export function normalizeQuestionRefInput(rawRef) {
+  const cleaned = String(rawRef || '')
+    .trim()
+    .replace(/^ANPEC\s+/i, '')
+    .replace(/\s+/g, '');
+  const m = /^(\d{4})\/Q0*([1-9]\d*)$/i.exec(cleaned);
+  if (!m) {
+    return { ok: false, error: `Código inválido "${rawRef}". Use AAAA/Q1 a AAAA/Q15 (ex.: 2024/Q5).` };
+  }
+  const year = Number(m[1]);
+  const qNum = Number(m[2]);
+  if (year < 1990 || year > 2100 || qNum < 1 || qNum > 15) {
+    return {
+      ok: false,
+      error: `Fora dos limites da ANPEC "${rawRef}". Use ano entre 1990 e 2100 e questão entre Q1 e Q15.`,
+    };
+  }
+  return { ok: true, normalized: `${year}/Q${qNum}` };
+}
+
+export function makeQuestionDupKey(q) {
+  const normRef = String(q?.questionRef || '')
+    .trim()
+    .replace(/^ANPEC\s+/i, '')
+    .replace(/\/Q0+(\d+)$/i, '/Q$1')
+    .toUpperCase();
+  const phase = q?.phase === 'aprendendo' ? 'aprendendo' : 'praticando';
+  return `${q?.date || ''}|${q?.disciplineId || ''}|${q?.moduleId || ''}|${phase}|${normRef}`;
+}
+
+export function inferQuestionStage(q) {
+  if (!q || typeof q !== 'object') return null;
+  const explicit = normalizeReviewStage(q.stage);
+  if (explicit) return explicit;
+  if (q.phase === 'aprendendo') return REVIEW_STAGES.APRENDENDO;
+  return null; // legacy praticando without L1/L2 distinction
+}
+
+export function questionMatchesReviewStage(q, stage, mod = null) {
+  if (!stage) return true;
+  const normStage = normalizeReviewStage(stage);
+  if (!normStage) return true;
+  const qStage = inferQuestionStage(q);
+  if (qStage) return qStage === normStage;
+  // Legacy praticando question (no explicit L1/L2 stage): matches L1 and L2 (or aprendendo if module has no lists)
+  if (normStage === REVIEW_STAGES.PRATICANDO_L1 || normStage === REVIEW_STAGES.PRATICANDO_L2) {
+    return true;
+  }
+  if (mod && !moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L1) && !moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L2)) {
+    return true;
+  }
+  return false;
+}
+
+export function getModuleReviewQuestions(state, disciplineId, moduleId, stage = null) {
   const logs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+  const mod = stage ? getModuleById(disciplineId, moduleId) : null;
   const out = [];
   for (let i = logs.length - 1; i >= 0; i -= 1) {
     const q = logs[i];
     if (!q || !q.includeInReview) continue;
-    if (q.disciplineId === disciplineId && q.moduleId === moduleId) {
-      out.push(q);
-    }
+    if (q.disciplineId !== disciplineId || q.moduleId !== moduleId) continue;
+    if (stage && !questionMatchesReviewStage(q, stage, mod)) continue;
+    out.push(q);
   }
   return out;
+}
+
+export function getQuestionContentTargets(disciplineId, moduleId, stage) {
+  const mod = getModuleById(disciplineId, moduleId);
+  if (!mod) return [];
+  const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.PRATICANDO_L1;
+  if (normStage === REVIEW_STAGES.PRATICANDO_L1) {
+    return (mod.lists || []).filter((l) => l.listType === 'L1');
+  }
+  if (normStage === REVIEW_STAGES.PRATICANDO_L2) {
+    return (mod.lists || []).filter((l) => l.listType === 'L2');
+  }
+  return (mod.topics || []).filter((t) => /lista/i.test(t.title || ''));
+}
+
+export function applyQuestionContentProgress(state, { disciplineId, moduleId, stage, count = 1 }) {
+  const targets = getQuestionContentTargets(disciplineId, moduleId, stage);
+  if (targets.length === 0 || count <= 0) {
+    return { applied: 0, item: null, autoScheduled: null };
+  }
+  let remaining = Math.max(0, Math.floor(count));
+  let totalApplied = 0;
+  let lastTouched = null;
+  let autoScheduled = null;
+
+  for (const item of targets) {
+    if (remaining <= 0) break;
+    const prog = getItemProgress(state, item);
+    const space = Math.max(0, item.totalCount - prog.doneCount);
+    if (space <= 0) {
+      lastTouched = item;
+      continue;
+    }
+    const add = Math.min(space, remaining);
+    const nextDone = prog.doneCount + add;
+    const patch = { doneCount: nextDone };
+    if (!prog.included) patch.included = true;
+    setItemProgressField(state, item.id, patch);
+    recordProgressDelta(state, item, add);
+    totalApplied += add;
+    remaining -= add;
+    lastTouched = item;
+
+    if (nextDone >= item.totalCount) {
+      const itemStage = getItemReviewStage(item);
+      if (itemStage) {
+        const init = ensureModuleStageFsrsOnProgress(state, moduleId, itemStage);
+        if (init?.created) autoScheduled = init;
+      }
+    }
+  }
+
+  return { applied: totalApplied, item: lastTouched || targets[0], autoScheduled };
+}
+
+export function getOrphanReviewQuestions(state, { disciplineId = 'all', stage = 'all' } = {}) {
+  const logs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+  const { pauseAprendendo } = getReviewScheduleSettings(state);
+  const strategy = state?.settings?.strategy || 'extensivo';
+  const activeStageFilter = stage === 'all' ? 'all' : normalizeReviewStage(stage) || 'all';
+  const groups = new Map();
+
+  for (let i = logs.length - 1; i >= 0; i -= 1) {
+    const q = logs[i];
+    if (!q || !q.includeInReview) continue;
+    if (disciplineId !== 'all' && q.disciplineId !== disciplineId) continue;
+
+    const disc = getDisciplineById(q.disciplineId);
+    const mod = disc ? getModuleById(disc.id, q.moduleId) : null;
+    if (!disc || !mod) continue;
+
+    // Determine which active FSRS stages exist on this module
+    const activeStages = [];
+    for (const stg of REVIEW_STAGE_LIST) {
+      if (pauseAprendendo && stg === REVIEW_STAGES.APRENDENDO) continue;
+      if (!moduleHasReviewStage(mod, stg)) continue;
+      const stored = getModuleReviewCard(state, mod.id, stg);
+      const stats = getModuleStageStats(state, mod, stg, strategy);
+      if (stored || stats.isComplete) {
+        activeStages.push(stg);
+      }
+    }
+
+    const coveredByActive = activeStages.some((stg) => questionMatchesReviewStage(q, stg, mod));
+    if (coveredByActive) continue;
+
+    let targetStage = inferQuestionStage(q);
+    if (!targetStage) {
+      if (moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L1)) {
+        targetStage = REVIEW_STAGES.PRATICANDO_L1;
+      } else if (moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L2)) {
+        targetStage = REVIEW_STAGES.PRATICANDO_L2;
+      } else {
+        targetStage = REVIEW_STAGES.APRENDENDO;
+      }
+    }
+    if (pauseAprendendo && targetStage === REVIEW_STAGES.APRENDENDO) {
+      if (moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L1)) {
+        targetStage = REVIEW_STAGES.PRATICANDO_L1;
+      }
+    }
+    if (activeStageFilter !== 'all' && targetStage !== activeStageFilter) continue;
+
+    const gKey = `${mod.id}:${targetStage}`;
+    if (!groups.has(gKey)) {
+      const sw = getSwatch(disc.colorKey);
+      groups.set(gKey, {
+        key: gKey,
+        disc,
+        mod,
+        moduleId: mod.id,
+        color: sw.color,
+        stage: targetStage,
+        stageMeta: REVIEW_STAGE_META[targetStage] || REVIEW_STAGE_META.aprendendo,
+        isAprendendoPaused: pauseAprendendo && targetStage === REVIEW_STAGES.APRENDENDO,
+        questions: [],
+      });
+    }
+    groups.get(gKey).questions.push(q);
+  }
+
+  return Array.from(groups.values());
 }
 
 export function computeFsrsQueue(
@@ -1075,7 +1380,7 @@ export function computeFsrsQueue(
           prereqReady,
           hardCount: diffCounts.hard,
           mediumCount: diffCounts.medium,
-          reviewQuestions: getModuleReviewQuestions(state, disc.id, mod.id),
+          reviewQuestions: getModuleReviewQuestions(state, disc.id, mod.id, stg),
         };
 
         totalScheduled += 1;
@@ -1252,10 +1557,30 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
         ? 'Meio período reservado para revisões de Praticando (Lista 1 e Lista 2). Revisões do Aprendendo estão pausadas.'
         : 'Meio período reservado para revisões de módulos (FSRS). Comece pela etapa Aprendendo (sem listas do Praticando) e adicione Lista 1 e Lista 2 quando chegar nessas etapas.';
 
+  const stagesByModId = new Map();
+  for (const r of weekReviews) {
+    if (!stagesByModId.has(r.moduleId)) stagesByModId.set(r.moduleId, []);
+    stagesByModId.get(r.moduleId).push(r.stage);
+  }
+
   const buildReviewQuestionsNoteSuffix = (entriesList) => {
     const parts = [];
     for (const en of entriesList || []) {
-      const flagged = getModuleReviewQuestions(state, en.disciplineId, en.moduleId);
+      const stagesForMod = stagesByModId.get(en.moduleId);
+      let flagged = [];
+      if (Array.isArray(stagesForMod) && stagesForMod.length > 0) {
+        const seenQ = new Set();
+        for (const stg of stagesForMod) {
+          for (const q of getModuleReviewQuestions(state, en.disciplineId, en.moduleId, stg)) {
+            if (!seenQ.has(q.id)) {
+              seenQ.add(q.id);
+              flagged.push(q);
+            }
+          }
+        }
+      } else {
+        flagged = getModuleReviewQuestions(state, en.disciplineId, en.moduleId);
+      }
       if (flagged.length === 0) continue;
       const d = getDisciplineById(en.disciplineId);
       const m = getModuleById(en.disciplineId, en.moduleId);
@@ -1378,7 +1703,7 @@ function resolvePreferredReviewWeekday(sched, weekDays, byDate) {
     }
     return bestIdx;
   }
-  return Math.max(0, Math.min(4, Number(sched.weekdayIndex ?? 4)));
+  return Math.max(0, Math.min(6, Number(sched.weekdayIndex ?? 4)));
 }
 
 function getPreferredReviewSlots(preferredShift) {

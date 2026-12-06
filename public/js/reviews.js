@@ -1,5 +1,5 @@
 import { priorityStars } from './anpec-catalog.js';
-import { formatIntervalLabel, parseIsoDateLocal } from './fsrs.js';
+import { formatIntervalLabel, parseIsoDateLocal, previewFsrsRatings } from './fsrs.js';
 import { enhanceAllPopups } from './macos-popup.js';
 import {
   ANPEC_DISCIPLINES,
@@ -7,6 +7,7 @@ import {
   REVIEW_STAGES,
   computeFsrsQueue,
   escapeHtml,
+  getOrphanReviewQuestions,
   getReviewScheduleSettings,
   getWeekReviewConflicts,
 } from './state.js';
@@ -19,6 +20,8 @@ const WEEKDAY_NAMES_FULL = [
   'Quarta-feira',
   'Quinta-feira',
   'Sexta-feira',
+  'Sábado',
+  'Domingo',
 ];
 
 const WEEKDAY_SHORT_JS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -125,11 +128,69 @@ function getUnscheduledHeaderCopy(targetStage) {
   };
 }
 
+function renderFlaggedQuestionChipsHtml(flaggedQuestions) {
+  if (!Array.isArray(flaggedQuestions) || flaggedQuestions.length === 0) return '';
+  return `
+    <div class="fsrs-flagged-questions">
+      <span class="fsrs-flagged-label">Questões para revisitar:</span>
+      <div class="fsrs-flagged-chips">
+        ${flaggedQuestions
+          .map((q) => {
+            const tip = q.note ? `${q.questionRef} — ${q.note}` : `${q.questionRef} (${q.difficulty})`;
+            return `
+              <span class="fsrs-flagged-chip" title="${escapeHtml(tip)}">
+                <span>${escapeHtml(q.questionRef)}${q.note ? ` · <em>${escapeHtml(q.note.slice(0, 42))}${q.note.length > 42 ? '…' : ''}</em>` : ''}</span>
+                <button
+                  type="button"
+                  class="fsrs-flagged-uncheck"
+                  data-unflag-qlog="${escapeHtml(q.id)}"
+                  title="Marcar como revisitada (remover da revisão)"
+                  aria-label="Marcar ${escapeHtml(q.questionRef)} como revisitada"
+                >×</button>
+              </span>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
 export function createReviewsController(deps) {
   let activeStage = 'all'; // 'all' | 'aprendendo' | 'praticando_l1' | 'praticando_l2'
   let activeDisciplineId = 'all'; // 'all' | 'mat' | 'est' | 'micro' | 'macro'
   let unscheduledPage = 1;
   let expandedUpcomingKey = null;
+  let highlightedDateIso = null;
+
+  function focusDate(isoDate) {
+    activeStage = 'all';
+    activeDisciplineId = 'all';
+    highlightedDateIso = isoDate || null;
+    render();
+    requestAnimationFrame(() => {
+      if (!isoDate) return;
+      const group = document.querySelector(`.fsrs-day-group[data-review-date="${isoDate}"]`);
+      if (group) {
+        group.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        group.classList.add('is-focus-highlight');
+        setTimeout(() => group.classList.remove('is-focus-highlight'), 2200);
+        return;
+      }
+      const dueList = document.getElementById('fsrs-due-list');
+      if (dueList) {
+        dueList.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  }
+
+  function focusDisciplineAndStage(discId, stage = 'all') {
+    activeDisciplineId = discId || 'all';
+    activeStage = stage || 'all';
+    unscheduledPage = 1;
+    highlightedDateIso = null;
+    render();
+  }
 
   function render() {
     const container = document.getElementById('reviews-content');
@@ -178,33 +239,7 @@ export function createReviewsController(deps) {
                   : '';
 
               const flaggedQuestions = Array.isArray(entry.reviewQuestions) ? entry.reviewQuestions : [];
-              const flaggedHtml =
-                flaggedQuestions.length > 0
-                  ? `
-                    <div class="fsrs-flagged-questions">
-                      <span class="fsrs-flagged-label">Questões para revisitar:</span>
-                      <div class="fsrs-flagged-chips">
-                        ${flaggedQuestions
-                          .map((q) => {
-                            const tip = q.note ? `${q.questionRef} — ${q.note}` : `${q.questionRef} (${q.difficulty})`;
-                            return `
-                              <span class="fsrs-flagged-chip" title="${escapeHtml(tip)}">
-                                <span>${escapeHtml(q.questionRef)}</span>
-                                <button
-                                  type="button"
-                                  class="fsrs-flagged-uncheck"
-                                  data-unflag-qlog="${escapeHtml(q.id)}"
-                                  title="Marcar como revisitada (remover da revisão)"
-                                  aria-label="Marcar ${escapeHtml(q.questionRef)} como revisitada"
-                                >×</button>
-                              </span>
-                            `;
-                          })
-                          .join('')}
-                      </div>
-                    </div>
-                  `
-                  : '';
+              const flaggedHtml = renderFlaggedQuestionChipsHtml(flaggedQuestions);
 
               return `
                 <article
@@ -314,6 +349,7 @@ export function createReviewsController(deps) {
                         isExpanded
                           ? `
                             <div class="fsrs-inline-rate-panel">
+                              ${renderFlaggedQuestionChipsHtml(entry.reviewQuestions)}
                               <div class="fsrs-rating-prompt">Informe a dificuldade geral de ${escapeHtml(entry.stageMeta.label)} para recalcular a próxima data:</div>
                               <div class="fsrs-rating-bar" role="group" aria-label="Informar dificuldade geral do módulo">
                                 ${renderRatingButtonsHtml(entry.previews)}
@@ -327,7 +363,7 @@ export function createReviewsController(deps) {
                 })
                 .join('');
               return `
-                <div class="fsrs-day-group">
+                <div class="fsrs-day-group ${highlightedDateIso === iso ? 'is-focus-highlight' : ''}" data-review-date="${escapeHtml(iso)}">
                   <div class="fsrs-day-group-head">
                     <div class="fsrs-day-group-left">
                       <span class="fsrs-day-group-date">${escapeHtml(formatShortDatePt(iso))}</span>
@@ -426,6 +462,71 @@ export function createReviewsController(deps) {
               <button type="button" class="ghost-btn pagination-nav-btn" data-unsched-page="${unscheduledPage + 1}" ${unscheduledPage >= totalUnschedPages ? 'disabled' : ''}>Próxima</button>
             </div>
           </nav>
+        `
+        : '';
+
+    const orphanGroups = getOrphanReviewQuestions(state, {
+      disciplineId: activeDisciplineId,
+      stage: activeStage,
+    });
+    const orphanPanelHtml =
+      orphanGroups.length > 0
+        ? `
+          <section class="analytics-panel fsrs-orphan-questions-panel">
+            <div class="fsrs-section-head">
+              <div>
+                <h2>Questões marcadas aguardando ciclo FSRS (${orphanGroups.reduce((acc, g) => acc + g.questions.length, 0)})</h2>
+                <p class="chart-sub">Você marcou estas questões para revisitar, mas o módulo ainda não entrou no ciclo FSRS (ou está pausado). Agende abaixo para que apareçam automaticamente no calendário de revisão.</p>
+              </div>
+            </div>
+            <div class="fsrs-upcoming-list">
+              ${orphanGroups
+                .map((group) => {
+                  const previews = previewFsrsRatings(null, { todayIso: queue.todayIso, retention: sched.retention });
+                  const quickBtns = DIFFICULTY_RATINGS.map(({ rating, label, cls }) => {
+                    const p = previews[rating];
+                    const dtLabel = formatDayMonthPt(p.dueDate);
+                    return `
+                      <button
+                        type="button"
+                        class="fsrs-quick-diff-btn ${cls}"
+                        data-fsrs-rate="${rating}"
+                        title="Agendar ${escapeHtml(group.mod.name)} (${escapeHtml(group.stageMeta.shortLabel)}) como ${label} → ${dtLabel}"
+                      >
+                        <span>${label}</span>
+                        <span class="fsrs-quick-date tabular">${escapeHtml(dtLabel)}</span>
+                      </button>
+                    `;
+                  }).join('');
+                  return `
+                    <div
+                      class="fsrs-orphan-card"
+                      data-review-module-id="${escapeHtml(group.moduleId)}"
+                      data-review-stage="${escapeHtml(group.stage)}"
+                    >
+                      <div class="fsrs-orphan-head">
+                        <div class="fsrs-upcoming-left">
+                          <span class="disc-swatch" style="background:${group.color}"></span>
+                          <span class="fsrs-upcoming-title">${escapeHtml(group.mod.name)}</span>
+                          ${getStageTagMarkup(group.stage, group.stageMeta)}
+                          <span class="tabular-muted">${escapeHtml(group.disc.name)}</span>
+                        </div>
+                        <button type="button" class="mini-link-btn" data-goto-disc="${escapeHtml(group.disc.id)}" data-goto-mod="${escapeHtml(group.mod.id)}">Abrir conteúdo</button>
+                      </div>
+                      ${renderFlaggedQuestionChipsHtml(group.questions)}
+                      <div class="fsrs-orphan-footer">
+                        ${
+                          group.isAprendendoPaused
+                            ? '<span class="tabular-muted">Revisões do Aprendendo estão pausadas.</span><button type="button" class="ghost-btn" data-toggle-pause-aprendendo="false">Retomar Aprendendo</button>'
+                            : `<span class="tabular-muted">Agendar este módulo no FSRS:</span><div class="fsrs-quick-diff-group">${quickBtns}</div>`
+                        }
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </section>
         `
         : '';
 
@@ -601,7 +702,7 @@ export function createReviewsController(deps) {
             </select>
           </label>
           <label class="field-label">
-            <span>Dia útil padrão</span>
+            <span>Dia padrão</span>
             <select id="fsrs-weekday-select" class="select-input">${weekdayOptionsHtml}</select>
           </label>
           <label class="field-label">
@@ -632,6 +733,8 @@ export function createReviewsController(deps) {
         </div>
         <div id="fsrs-due-list" class="fsrs-due-list">${dueCardsHtml}</div>
       </section>
+
+      ${orphanPanelHtml}
 
       <!-- Full Upcoming Schedule -->
       <section class="analytics-panel">
@@ -781,5 +884,5 @@ export function createReviewsController(deps) {
     });
   }
 
-  return { render };
+  return { render, focusDate, focusDisciplineAndStage };
 }
