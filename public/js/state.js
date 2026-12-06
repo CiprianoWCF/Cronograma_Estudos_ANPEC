@@ -1153,6 +1153,28 @@ export function getWeekReviewConflicts(state, weekStartDate) {
 }
 
 /**
+ * Persists an initial FSRS card into state.moduleReviews for any module stage
+ * that is already 100% completed in progress but doesn't have a stored card yet,
+ * so its dueDate stays fixed instead of sliding day-by-day (fixes R2).
+ */
+export function persistCompletedStageCards(state, { todayIso = getLocalTodayIso() } = {}) {
+  if (!state || typeof state !== 'object') return false;
+  const { pauseAprendendo } = getReviewScheduleSettings(state);
+  let mutated = false;
+  for (const disc of ANPEC_DISCIPLINES) {
+    for (const mod of disc.modules) {
+      for (const stg of REVIEW_STAGE_LIST) {
+        if (pauseAprendendo && stg === REVIEW_STAGES.APRENDENDO) continue;
+        if (!moduleHasReviewStage(mod, stg)) continue;
+        const init = ensureModuleStageFsrsOnProgress(state, mod.id, stg, { todayIso });
+        if (init?.created) mutated = true;
+      }
+    }
+  }
+  return mutated;
+}
+
+/**
  * Ensures each current/future week has a dedicated half-workday (4h) Review block
  * on the weekly grid, linked to that week's due FSRS modules.
  * The review block takes priority over the user's configured review time window:
@@ -1160,22 +1182,24 @@ export function getWeekReviewConflicts(state, weekStartDate) {
  * if that next window is already occupied (or exceeds endHour), both blocks remain
  * intact and a conflict is returned so the user is alerted to adjust manually.
  */
-export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = false } = {}) {
+export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = false, todayIso = getLocalTodayIso() } = {}) {
   const emptyResult = { changed: false, shifted: [], conflicts: [] };
   if (!state || !Array.isArray(state.blocks)) return emptyResult;
+  const persistedAnyCard = persistCompletedStageCards(state, { todayIso });
   const sched = getReviewScheduleSettings(state);
   const weekDays = getWeekDays(weekStartDate);
   const weekIso = weekDays[0].iso;
   const weekEndIso = weekDays[6].iso;
-  const todayIso = getLocalTodayIso();
 
-  if (!sched.enabled) return emptyResult;
-  if (weekEndIso < todayIso) return emptyResult;
+  if (!sched.enabled) return { ...emptyResult, changed: persistedAnyCard };
+  if (weekEndIso < todayIso) return { ...emptyResult, changed: persistedAnyCard };
 
   const dismissed = Array.isArray(state.settings?.dismissedReviewWeeks)
     ? state.settings.dismissedReviewWeeks
     : [];
-  if (!forceRecreate && dismissed.includes(weekIso)) return emptyResult;
+  if (!forceRecreate && dismissed.includes(weekIso)) {
+    return { ...emptyResult, changed: persistedAnyCard };
+  }
 
   const blockId = `blk-rev-${weekIso}`;
   const weekSet = new Set(weekDays.map((d) => d.iso));
@@ -1222,7 +1246,7 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
   const existing = state.blocks.find((b) => b.id === blockId || (b.isReviewBlock && weekSet.has(b.date)));
 
   if (existing) {
-    let changed = false;
+    let changed = persistedAnyCard;
     let shifted = [];
     let conflicts = [];
 
@@ -1237,12 +1261,14 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
         existing.endSlot = endSlot;
         changed = true;
       }
-      if (JSON.stringify(existing.entries || []) !== JSON.stringify(autoEntries)) {
+      // Preserve existing entries when a week currently has no due reviews (fixes R3)
+      const existingHasEntries = Array.isArray(existing.entries) && existing.entries.length > 0;
+      if (autoEntries.length > 0 && JSON.stringify(existing.entries || []) !== JSON.stringify(autoEntries)) {
         existing.entries = autoEntries;
         changed = true;
       }
       if (!existing.notes || existing.notes.startsWith('Meio período reservado para revisão')) {
-        if (existing.notes !== autoNotes) {
+        if ((autoEntries.length > 0 || !existingHasEntries) && existing.notes !== autoNotes) {
           existing.notes = autoNotes;
           changed = true;
         }
@@ -1323,33 +1349,73 @@ function displaceOverlappingBlocksForReview(state, reviewBlock) {
         b.startSlot < reviewBlock.endSlot &&
         b.endSlot > reviewBlock.startSlot,
     )
-    .sort((a, b) => a.startSlot - b.startSlot);
+    .sort((a, b) => a.startSlot - b.startSlot || a.endSlot - b.endSlot);
+
+  if (overlapping.length === 0) {
+    return { shifted: [], conflicts: [] };
+  }
+
+  // Fixed-point virtual allocation (fixes R1):
+  // Ignore still-movable overlapping blocks when testing next-slot occupancy so two overlapping
+  // blocks can shift cleanly in sequence, while ensuring no shifted block ever collides with
+  // a fixed block or with an unmovable conflicting block that stays at its original slot.
+  let movable = [...overlapping];
+  const unmovableSet = new Set();
+  let finalPlacements = new Map();
+
+  for (;;) {
+    const movableIdSet = new Set(movable.map((b) => b.id));
+    const anchored = state.blocks.filter(
+      (b) =>
+        b.id !== reviewBlock.id &&
+        b.date === reviewBlock.date &&
+        !movableIdSet.has(b.id),
+    );
+
+    const placements = new Map();
+    const newlyFailed = [];
+    let cursor = reviewBlock.endSlot;
+
+    for (const blk of movable) {
+      const duration = Math.max(1, blk.endSlot - blk.startSlot);
+      const nextStart = cursor;
+      const nextEnd = nextStart + duration;
+      const fitsInDay = nextEnd <= maxSlot;
+      const collidesWithAnchored =
+        !fitsInDay ||
+        anchored.some((other) => other.startSlot < nextEnd && other.endSlot > nextStart);
+
+      if (!collidesWithAnchored) {
+        placements.set(blk.id, { nextStart, nextEnd });
+        cursor = nextEnd;
+      } else {
+        newlyFailed.push(blk.id);
+      }
+    }
+
+    if (newlyFailed.length === 0) {
+      finalPlacements = placements;
+      break;
+    }
+
+    for (const id of newlyFailed) unmovableSet.add(id);
+    movable = movable.filter((b) => !unmovableSet.has(b.id));
+    if (movable.length === 0) {
+      finalPlacements = new Map();
+      break;
+    }
+  }
 
   const shifted = [];
   const conflicts = [];
-  let nextCursor = reviewBlock.endSlot;
 
   for (const blk of overlapping) {
-    const duration = Math.max(1, blk.endSlot - blk.startSlot);
-    const nextStart = nextCursor;
-    const nextEnd = nextStart + duration;
-    const fitsInDay = nextEnd <= maxSlot;
-    const blockedInNextSlot =
-      !fitsInDay ||
-      state.blocks.some(
-        (other) =>
-          other.id !== blk.id &&
-          other.date === reviewBlock.date &&
-          other.startSlot < nextEnd &&
-          other.endSlot > nextStart,
-      );
-
-    if (!blockedInNextSlot) {
+    const move = finalPlacements.get(blk.id);
+    if (move) {
       const fromRange = `${slotToTime(blk.startSlot)}–${slotToTime(blk.endSlot)}`;
-      const toRange = `${slotToTime(nextStart)}–${slotToTime(nextEnd)}`;
-      blk.startSlot = nextStart;
-      blk.endSlot = nextEnd;
-      nextCursor = nextEnd;
+      const toRange = `${slotToTime(move.nextStart)}–${slotToTime(move.nextEnd)}`;
+      blk.startSlot = move.nextStart;
+      blk.endSlot = move.nextEnd;
       shifted.push({
         blockId: blk.id,
         blockTitle: blk.title || 'Bloco agendado',

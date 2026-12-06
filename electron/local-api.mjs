@@ -12,20 +12,33 @@ import {
 } from '../public/js/anpec-catalog.js';
 import {
   normalizeFsrsRating,
+  previewFsrsRatings,
 } from '../public/js/fsrs.js';
 import {
+  REVIEW_STAGE_LIST,
+  REVIEW_STAGE_META,
   REVIEW_STAGES,
+  addDays,
+  computeAnpecMetrics,
+  computeEvolutionSeries,
   computeFsrsQueue,
+  computeQuestionDifficultyMetrics,
+  computeStudyTimeSlices,
+  computeWeekSummary,
   ensureModuleStageFsrsOnProgress,
   getItemReviewStage,
+  getModuleReviewCard,
   getModuleStageStats,
   getReviewScheduleSettings,
+  getWeekDays,
+  getWeekReviewConflicts,
   getWeekStart,
   moduleHasReviewStage,
   normalizeReviewStage,
   parseLocalDate,
   removeModuleFromFsrs,
   reviewModuleWithFsrs,
+  syncWeeklyReviewBlock,
   toISODate,
 } from '../public/js/state.js';
 
@@ -249,7 +262,7 @@ export function ensureApiToken(dataDir) {
   }
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, { allowEmpty = false } = {}) {
   return new Promise((resolve, reject) => {
     let bytes = 0;
     let aborted = false;
@@ -270,6 +283,10 @@ function readJsonBody(req) {
       if (aborted) return;
       const raw = Buffer.concat(chunks).toString('utf-8').trim();
       if (!raw) {
+        if (allowEmpty) {
+          resolve({});
+          return;
+        }
         reject(new ApiError(400, 'Corpo JSON vazio ou malformado.'));
         return;
       }
@@ -283,6 +300,18 @@ function readJsonBody(req) {
       if (!aborted) reject(err);
     });
   });
+}
+
+function resolveWeekStartParam(rawIso, fieldName = 'weekStartIso') {
+  if (rawIso === undefined || rawIso === null || rawIso === '') {
+    const start = getWeekStart(new Date());
+    return { weekStartDate: start, weekStartIso: toISODate(start) };
+  }
+  if (!isValidCalendarDate(rawIso)) {
+    throw new ApiError(400, `Campo "${fieldName}" inválido. Use o formato AAAA-MM-DD com data válida.`);
+  }
+  const start = getWeekStart(parseLocalDate(rawIso));
+  return { weekStartDate: start, weekStartIso: toISODate(start) };
 }
 
 function validateDisciplineAndModule(disciplineId, moduleId) {
@@ -568,6 +597,7 @@ function validateAndMergeSettings(currentSettings, patch) {
     'disciplineGoals',
     'studentName',
     'reviewSchedule',
+    'dismissedReviewWeeks',
   ]);
   const patchKeys = Object.keys(patch).filter((k) => allowedKeys.has(k));
   if (patchKeys.length === 0) {
@@ -688,6 +718,26 @@ function validateAndMergeSettings(currentSettings, patch) {
       prevRs.retention = rs.retention;
     }
     next.reviewSchedule = prevRs;
+  }
+
+  if (patch.dismissedReviewWeeks !== undefined) {
+    if (!Array.isArray(patch.dismissedReviewWeeks)) {
+      throw new ApiError(400, 'Campo "dismissedReviewWeeks" deve ser um array de datas AAAA-MM-DD.');
+    }
+    const cleaned = [];
+    const seen = new Set();
+    for (const item of patch.dismissedReviewWeeks) {
+      if (!isValidCalendarDate(item)) {
+        throw new ApiError(400, `Data inválida "${String(item)}" em "dismissedReviewWeeks". Use AAAA-MM-DD.`);
+      }
+      const weekIso = toISODate(getWeekStart(parseLocalDate(item)));
+      if (!seen.has(weekIso)) {
+        seen.add(weekIso);
+        cleaned.push(weekIso);
+      }
+    }
+    cleaned.sort();
+    next.dismissedReviewWeeks = cleaned;
   }
 
   return next;
@@ -838,11 +888,234 @@ export async function startLocalApi({
       }
 
       if (pathname === '/pauta') {
+        if (req.method === 'GET') {
+          reply(200, store.readState());
+          return;
+        }
+        if (req.method === 'PUT') {
+          const body = await readJsonBody(req);
+          if (!isPlainObject(body)) {
+            throw new ApiError(400, 'O corpo para PUT /pauta deve ser um objeto JSON de backup v2.');
+          }
+          const { result: summary } = await store.mutateState(() => ({
+            nextState: body,
+            result: {
+              ok: true,
+              summary: {
+                blocks: Array.isArray(body.blocks) ? body.blocks.length : 0,
+                questionLogs: Array.isArray(body.questionLogs) ? body.questionLogs.length : 0,
+                progressKeys: isPlainObject(body.progress) ? Object.keys(body.progress).length : 0,
+                moduleReviews: isPlainObject(body.moduleReviews) ? Object.keys(body.moduleReviews).length : 0,
+                historyWeeks: isPlainObject(body.history) ? Object.keys(body.history).length : 0,
+              },
+            },
+          }));
+          onMutated();
+          reply(200, summary);
+          return;
+        }
+        reply(405, { ok: false, error: 'Método não permitido.' });
+        return;
+      }
+
+      if (pathname === '/catalog') {
         if (req.method !== 'GET') {
           reply(405, { ok: false, error: 'Método não permitido.' });
           return;
         }
-        reply(200, store.readState());
+        const disciplines = ANPEC_DISCIPLINES.map((disc) => ({
+          id: disc.id,
+          shortName: disc.shortName,
+          name: disc.name,
+          defaultWeeklyGoalHours: disc.defaultWeeklyGoalHours,
+          modules: disc.modules.map((mod) => ({
+            id: mod.id,
+            number: mod.number,
+            name: mod.name,
+            hasAprendendo: moduleHasReviewStage(mod, REVIEW_STAGES.APRENDENDO),
+            hasLista1: moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L1),
+            hasLista2: moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L2),
+            topics: mod.topics.map((t) => ({
+              id: t.id,
+              title: t.title,
+              phase: t.phase,
+              totalCount: t.totalCount,
+              defaultIncluded: t.defaultIncluded,
+              priorities: t.priorities,
+            })),
+            lists: mod.lists.map((l) => ({
+              id: l.id,
+              title: l.title,
+              phase: l.phase,
+              listType: l.listType,
+              totalCount: l.totalCount,
+              defaultIncluded: l.defaultIncluded,
+              priorities: l.priorities,
+            })),
+          })),
+        }));
+        reply(200, { disciplines });
+        return;
+      }
+
+      const moduleStagesMatch = /^\/modules\/([^/]+)\/stages$/.exec(pathname);
+      if (moduleStagesMatch) {
+        if (req.method !== 'GET') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const moduleId = moduleStagesMatch[1];
+        const modRef = getModuleRefById(moduleId);
+        if (!modRef) {
+          throw new ApiError(400, `Módulo "${moduleId}" não existe no currículo ANPEC.`);
+        }
+        const state = store.readState();
+        const strategy = state?.settings?.strategy || 'extensivo';
+        const stages = REVIEW_STAGE_LIST.map((stg) => {
+          const hasStage = moduleHasReviewStage(modRef.mod, stg);
+          const stats = hasStage ? getModuleStageStats(state, modRef.mod, stg, strategy) : null;
+          const srs = hasStage ? getModuleReviewCard(state, moduleId, stg) : null;
+          return {
+            stage: stg,
+            label: REVIEW_STAGE_META[stg].label,
+            hasStage,
+            total: stats ? stats.total : 0,
+            done: stats ? stats.done : 0,
+            pct: stats ? stats.pct : 0,
+            isComplete: stats ? stats.isComplete : false,
+            priority: stats ? stats.priority : 0,
+            srs,
+          };
+        });
+        reply(200, {
+          moduleId,
+          moduleName: modRef.mod.name,
+          disciplineId: modRef.disc.id,
+          disciplineName: modRef.disc.name,
+          stages,
+        });
+        return;
+      }
+
+      if (pathname === '/analytics') {
+        if (req.method !== 'GET') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const parsedUrl = new URL(req.url || '/analytics', 'http://127.0.0.1');
+        const { weekStartDate, weekStartIso } = resolveWeekStartParam(
+          parsedUrl.searchParams.get('weekStartIso'),
+          'weekStartIso',
+        );
+        const scope = parsedUrl.searchParams.get('scope') || 'week';
+        if (scope !== 'week' && scope !== 'all') {
+          throw new ApiError(400, 'Parâmetro "scope" inválido. Use "week" ou "all".');
+        }
+        const source = parsedUrl.searchParams.get('source') || 'planned';
+        if (source !== 'planned' && source !== 'actual') {
+          throw new ApiError(400, 'Parâmetro "source" inválido. Use "planned" ou "actual".');
+        }
+        const phase = parsedUrl.searchParams.get('phase') || 'all';
+        if (phase !== 'all' && phase !== 'aprendendo' && phase !== 'praticando') {
+          throw new ApiError(400, 'Parâmetro "phase" inválido. Use "all", "aprendendo" ou "praticando".');
+        }
+
+        const state = store.readState();
+        const rawMetrics = computeAnpecMetrics(state);
+        const byDisciplineObj = {};
+        for (const [discId, row] of rawMetrics.byDiscipline.entries()) {
+          byDisciplineObj[discId] = {
+            disciplineId: row.disc.id,
+            disciplineName: row.disc.name,
+            aprendendo: row.aprendendo,
+            praticando: row.praticando,
+          };
+        }
+        const metrics = {
+          strategy: rawMetrics.strategy,
+          aprendendo: rawMetrics.aprendendo,
+          praticando: rawMetrics.praticando,
+          byDiscipline: byDisciplineObj,
+          reviewItemsCount: rawMetrics.reviewItems.length,
+        };
+
+        const evolution = computeEvolutionSeries(state);
+        const rawSlices = computeStudyTimeSlices(state, weekStartDate, { scope, source });
+        const timeSlices = {
+          totalMinutes: rawSlices.totalMinutes,
+          slices: rawSlices.slices.map((s) => ({
+            disciplineId: s.disc.id,
+            disciplineName: s.disc.name,
+            minutes: Math.round(s.minutes),
+            pct: s.pct,
+          })),
+        };
+
+        const rawWeek = computeWeekSummary(state, weekStartDate);
+        const weekDiscMinsObj = {};
+        for (const [discId, mins] of rawWeek.weekDiscMins.entries()) {
+          weekDiscMinsObj[discId] = {
+            planned: Math.round(mins.planned),
+            actual: Math.round(mins.actual),
+          };
+        }
+        const weekSummary = {
+          plannedStudyMins: Math.round(rawWeek.plannedStudyMins),
+          actualStudyMins: Math.round(rawWeek.actualStudyMins),
+          plannedPersonalMins: Math.round(rawWeek.plannedPersonalMins),
+          byDiscipline: weekDiscMinsObj,
+        };
+
+        const rawDiff = computeQuestionDifficultyMetrics(state, { phase });
+        const questionDifficulty = {
+          total: rawDiff.total,
+          facil: rawDiff.facil,
+          media: rawDiff.media,
+          dificil: rawDiff.dificil,
+          facilPct: rawDiff.facilPct,
+          mediaPct: rawDiff.mediaPct,
+          dificilPct: rawDiff.dificilPct,
+          totalSeconds: rawDiff.totalSeconds,
+          byDiscipline: rawDiff.byDiscipline.map((d) => ({
+            disciplineId: d.disc.id,
+            disciplineName: d.disc.name,
+            total: d.total,
+            facil: d.facil,
+            media: d.media,
+            dificil: d.dificil,
+            facilPct: d.facilPct,
+            mediaPct: d.mediaPct,
+            dificilPct: d.dificilPct,
+            difficultyIndex: Number(d.difficultyIndex.toFixed(2)),
+          })),
+          hardestModules: rawDiff.hardestModules.map((m) => ({
+            disciplineId: m.disc.id,
+            disciplineName: m.disc.name,
+            moduleId: m.mod.id,
+            moduleName: m.mod.name,
+            total: m.total,
+            facil: m.facil,
+            media: m.media,
+            dificil: m.dificil,
+            facilPct: m.facilPct,
+            mediaPct: m.mediaPct,
+            dificilPct: m.dificilPct,
+            difficultyScore: Number(m.difficultyScore.toFixed(2)),
+            hardRefs: m.hardRefs,
+          })),
+        };
+
+        reply(200, {
+          weekStartIso,
+          scope,
+          source,
+          phase,
+          metrics,
+          evolution,
+          timeSlices,
+          weekSummary,
+          questionDifficulty,
+        });
         return;
       }
 
@@ -958,6 +1231,108 @@ export async function startLocalApi({
         return;
       }
 
+      if (pathname === '/blocks/copy-prev-week') {
+        if (req.method !== 'POST') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const body = await readJsonBody(req, { allowEmpty: true });
+        if (!isPlainObject(body)) {
+          throw new ApiError(400, 'O corpo para /blocks/copy-prev-week deve ser um objeto JSON.');
+        }
+        if (body.overwrite !== undefined && typeof body.overwrite !== 'boolean') {
+          throw new ApiError(400, 'Campo "overwrite" deve ser booleano (true ou false).');
+        }
+        const overwrite = Boolean(body.overwrite);
+        const { weekStartDate, weekStartIso } = resolveWeekStartParam(body.weekStartIso, 'weekStartIso');
+        const prevWeekStart = addDays(weekStartDate, -7);
+        const prevWeekStartIso = toISODate(prevWeekStart);
+        const targetDates = new Set(getWeekDays(weekStartDate).map((d) => d.iso));
+        const prevDates = new Set(getWeekDays(prevWeekStart).map((d) => d.iso));
+
+        const { result: copiedRes } = await store.mutateState((draft) => {
+          if (!Array.isArray(draft.blocks)) draft.blocks = [];
+          const existingTargetNonReview = draft.blocks.filter(
+            (b) => targetDates.has(b.date) && !b.isReviewBlock,
+          );
+          if (existingTargetNonReview.length > 0 && !overwrite) {
+            throw new ApiError(
+              409,
+              `A semana ${weekStartIso} já possui ${existingTargetNonReview.length} bloco(s). Envie "overwrite": true para substituir.`,
+            );
+          }
+
+          const sourceBlocks = draft.blocks.filter((b) => prevDates.has(b.date) && !b.isReviewBlock);
+          if (overwrite) {
+            draft.blocks = draft.blocks.filter((b) => !(targetDates.has(b.date) && !b.isReviewBlock));
+          }
+          const existingIds = new Set(draft.blocks.map((b) => b.id));
+          const created = sourceBlocks.map((b) => {
+            const shiftedDate = toISODate(addDays(parseLocalDate(b.date), 7));
+            const clone = structuredClone(b);
+            clone.id = generateUniqueId('blk', existingIds);
+            clone.date = shiftedDate;
+            clone.actualMinutes = 0;
+            return clone;
+          });
+          draft.blocks.push(...created);
+          return {
+            result: {
+              ok: true,
+              weekStartIso,
+              prevWeekStartIso,
+              copied: created.length,
+              blocks: created,
+            },
+          };
+        });
+        onMutated();
+        reply(201, copiedRes);
+        return;
+      }
+
+      const logMinutesMatch = /^\/blocks\/([^/]+)\/log-minutes$/.exec(pathname);
+      if (logMinutesMatch) {
+        if (req.method !== 'POST') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const targetId = logMinutesMatch[1];
+        const body = await readJsonBody(req);
+        if (!isPlainObject(body)) {
+          throw new ApiError(400, 'O corpo para /blocks/:id/log-minutes deve ser um objeto JSON.');
+        }
+        const mins = body.minutes;
+        if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
+          throw new ApiError(400, 'Campo "minutes" deve ser um inteiro entre 1 e 1440.');
+        }
+        const { result: logged } = await store.mutateState((draft) => {
+          const list = Array.isArray(draft.blocks) ? draft.blocks : [];
+          const idx = list.findIndex((b) => b.id === targetId);
+          if (idx === -1) {
+            throw new ApiError(404, `Bloco "${targetId}" não encontrado.`);
+          }
+          const prev = Math.max(0, Number(list[idx].actualMinutes || 0));
+          const nextTotal = prev + mins;
+          if (nextTotal > 1440) {
+            throw new ApiError(400, `Total de minutos (${nextTotal}) excede o limite de 1440 minutos por bloco.`);
+          }
+          list[idx].actualMinutes = nextTotal;
+          return {
+            result: {
+              ok: true,
+              id: targetId,
+              addedMinutes: mins,
+              actualMinutes: nextTotal,
+              block: list[idx],
+            },
+          };
+        });
+        onMutated();
+        reply(200, logged);
+        return;
+      }
+
       const blockMatch = /^\/blocks\/([^/]+)$/.exec(pathname);
       if (blockMatch) {
         const targetId = blockMatch[1];
@@ -1024,6 +1399,33 @@ export async function startLocalApi({
           return;
         }
         reply(405, { ok: false, error: 'Método não permitido.' });
+        return;
+      }
+
+      if (pathname === '/progress/reset') {
+        if (req.method !== 'POST') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (!isPlainObject(body) || body.confirm !== true) {
+          throw new ApiError(400, 'Operação destrutiva: envie {"confirm": true} para zerar progresso e histórico.');
+        }
+        const { result: resetRes } = await store.mutateState((draft) => {
+          const clearedProgressKeys = isPlainObject(draft.progress) ? Object.keys(draft.progress).length : 0;
+          const clearedHistoryWeeks = isPlainObject(draft.history) ? Object.keys(draft.history).length : 0;
+          draft.progress = {};
+          draft.history = {};
+          return {
+            result: {
+              ok: true,
+              clearedProgressKeys,
+              clearedHistoryWeeks,
+            },
+          };
+        });
+        onMutated();
+        reply(200, resetRes);
         return;
       }
 
@@ -1149,6 +1551,56 @@ export async function startLocalApi({
         return;
       }
 
+      if (pathname === '/reviews/sync') {
+        if (req.method !== 'POST') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const body = await readJsonBody(req, { allowEmpty: true });
+        if (!isPlainObject(body)) {
+          throw new ApiError(400, 'O corpo para /reviews/sync deve ser um objeto JSON.');
+        }
+        if (body.forceRecreate !== undefined && typeof body.forceRecreate !== 'boolean') {
+          throw new ApiError(400, 'Campo "forceRecreate" deve ser booleano (true ou false).');
+        }
+        const { weekStartDate, weekStartIso } = resolveWeekStartParam(body.weekStartIso, 'weekStartIso');
+        const forceRecreate = Boolean(body.forceRecreate);
+        const { result: syncOutcome } = await store.mutateState((draft) => {
+          const outcome = syncWeeklyReviewBlock(draft, weekStartDate, {
+            forceRecreate,
+            todayIso: getLocalTodayIso(),
+          });
+          return {
+            result: {
+              ok: true,
+              weekStartIso,
+              ...outcome,
+            },
+          };
+        });
+        if (syncOutcome.changed) {
+          onMutated();
+        }
+        reply(200, syncOutcome);
+        return;
+      }
+
+      if (pathname === '/reviews/conflicts') {
+        if (req.method !== 'GET') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const parsedUrl = new URL(req.url || '/reviews/conflicts', 'http://127.0.0.1');
+        const { weekStartDate, weekStartIso } = resolveWeekStartParam(
+          parsedUrl.searchParams.get('weekStartIso'),
+          'weekStartIso',
+        );
+        const state = store.readState();
+        const conflicts = getWeekReviewConflicts(state, weekStartDate);
+        reply(200, { weekStartIso, conflicts });
+        return;
+      }
+
       if (pathname === '/reviews') {
         if (req.method !== 'GET') {
           reply(405, { ok: false, error: 'Método não permitido.' });
@@ -1198,7 +1650,33 @@ export async function startLocalApi({
           daysUntilDue: e.daysUntilDue,
           retrievabilityPct: e.retrievabilityPct,
           srs: e.srs,
+          previews: e.previews,
         });
+        const serializeUnscheduled = (e) => ({
+          reviewKey: e.reviewKey,
+          moduleId: e.moduleId,
+          moduleName: e.mod.name,
+          stage: e.stage,
+          stageLabel: e.stageMeta.label,
+          disciplineId: e.disc.id,
+          disciplineName: e.disc.name,
+          completionPct: e.completion.pct,
+          priority: e.priority,
+          prereqReady: e.prereqReady,
+          hardCount: e.hardCount,
+          mediumCount: e.mediumCount,
+          previews: e.previews,
+        });
+        const byDateObj = {};
+        for (const [iso, list] of queue.byDate.entries()) {
+          byDateObj[iso] = list.map((e) => ({
+            reviewKey: e.reviewKey,
+            moduleId: e.moduleId,
+            moduleName: e.mod.name,
+            stage: e.stage,
+            disciplineId: e.disc.id,
+          }));
+        }
         reply(200, {
           todayIso: queue.todayIso,
           retention: queue.retention,
@@ -1206,6 +1684,8 @@ export async function startLocalApi({
           pausedAprendendoCount: queue.pausedAprendendoCount,
           disciplineId,
           stage: queue.activeStage,
+          unscheduledTargetStage: queue.unscheduledTargetStage,
+          totalInScope: queue.totalInScope,
           dueCount: queue.dueCount,
           totalScheduled: queue.totalScheduled,
           scheduledByStage: queue.scheduledByStage,
@@ -1215,6 +1695,49 @@ export async function startLocalApi({
           today: queue.today.map(serializeModule),
           upcoming7: queue.upcoming7.map(serializeModule),
           later: queue.later.map(serializeModule),
+          unscheduled: queue.unscheduled.map(serializeUnscheduled),
+          byDate: byDateObj,
+        });
+        return;
+      }
+
+      const reviewPreviewMatch = /^\/reviews\/([^/]+)\/preview$/.exec(pathname);
+      if (reviewPreviewMatch) {
+        if (req.method !== 'GET') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const rawTarget = reviewPreviewMatch[1];
+        const [rawModuleId, pathStageRaw] = rawTarget.split(':');
+        const modRef = getModuleRefById(rawModuleId);
+        if (!rawModuleId || !modRef) {
+          throw new ApiError(400, `Módulo "${rawModuleId}" não existe no currículo ANPEC.`);
+        }
+        const parsedUrl = new URL(req.url || pathname, 'http://127.0.0.1');
+        const queryStageRaw = parsedUrl.searchParams.get('stage');
+        const stageInput = pathStageRaw || queryStageRaw || REVIEW_STAGES.APRENDENDO;
+        const stage = normalizeReviewStage(stageInput);
+        if (!stage) {
+          throw new ApiError(400, 'Campo "stage" inválido. Use "aprendendo", "praticando_l1" (l1) ou "praticando_l2" (l2).');
+        }
+        if (!moduleHasReviewStage(modRef.mod, stage)) {
+          throw new ApiError(400, `O módulo "${rawModuleId}" não possui a etapa "${stage}".`);
+        }
+        const state = store.readState();
+        const { retention } = getReviewScheduleSettings(state);
+        const existingSrs = getModuleReviewCard(state, rawModuleId, stage);
+        const previews = previewFsrsRatings(existingSrs, {
+          todayIso: getLocalTodayIso(),
+          retention,
+        });
+        reply(200, {
+          moduleId: rawModuleId,
+          moduleName: modRef.mod.name,
+          disciplineId: modRef.disc.id,
+          stage,
+          retention,
+          srs: existingSrs,
+          previews,
         });
         return;
       }
