@@ -5079,10 +5079,11 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   margin-bottom: 6px;
 }
 
-.timer-free-target {
-  max-width: 170px;
-  font-size: 11.5px;
-  padding: 4px 8px;
+.timer-free-target,
+.macos-popup-btn[data-popup-for="timer-free-target"] {
+  width: auto;
+  max-width: 185px;
+  font-size: 12px;
   height: 28px;
 }
 

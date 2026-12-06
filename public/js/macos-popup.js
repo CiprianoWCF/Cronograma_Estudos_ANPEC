@@ -248,6 +248,7 @@ function enhanceSelect(selectEl) {
     labelSpan.textContent = text;
     triggerBtn.title = text;
     triggerBtn.disabled = Boolean(selectEl.disabled);
+    triggerBtn.hidden = Boolean(selectEl.hidden);
   }
 
   // Intercept programmatic select.value / select.selectedIndex updates
