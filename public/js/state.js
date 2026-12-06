@@ -232,12 +232,34 @@ export function recordProgressDelta(state, item, delta) {
   if (!state.history || typeof state.history !== 'object') {
     state.history = {};
   }
-  if (!state.history[weekIso]) {
-    state.history[weekIso] = { aprendendo: {}, praticando: {} };
-  }
-  const phaseBucket = state.history[weekIso][item.phase] || (state.history[weekIso][item.phase] = {});
+  const phase = item.phase;
   const discId = ref.disc.id;
-  phaseBucket[discId] = Math.max(0, Number(phaseBucket[discId] || 0) + delta);
+
+  if (delta > 0) {
+    if (!state.history[weekIso]) {
+      state.history[weekIso] = { aprendendo: {}, praticando: {} };
+    }
+    const phaseBucket = state.history[weekIso][phase] || (state.history[weekIso][phase] = {});
+    phaseBucket[discId] = Math.max(0, Number(phaseBucket[discId] || 0) + delta);
+    return;
+  }
+
+  let remainingToDeduct = Math.abs(delta);
+  const weekKeys = Array.from(new Set([weekIso, ...Object.keys(state.history)]))
+    .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+    .sort()
+    .reverse();
+
+  for (const key of weekKeys) {
+    if (remainingToDeduct <= 0) break;
+    const bucket = state.history[key]?.[phase];
+    if (!bucket) continue;
+    const current = Math.max(0, Number(bucket[discId] || 0));
+    if (current <= 0) continue;
+    const take = Math.min(current, remainingToDeduct);
+    bucket[discId] = current - take;
+    remainingToDeduct -= take;
+  }
 }
 
 export function computeEvolutionSeries(state) {
@@ -271,7 +293,7 @@ export function computeEvolutionSeries(state) {
     return `${d}/${m}`;
   });
 
-  // Compute current total done per discipline & phase to reconcile pre-history progress
+  // Compute current total done per discipline & phase (included items only, matching computeAnpecMetrics)
   const actualTotals = { aprendendo: {}, praticando: {} };
   for (const disc of ANPEC_DISCIPLINES) {
     let apDone = 0;
@@ -279,6 +301,7 @@ export function computeEvolutionSeries(state) {
     for (const mod of disc.modules) {
       for (const item of getAllModuleItems(mod)) {
         const prog = getItemProgress(state, item);
+        if (!prog.included) continue;
         if (item.phase === 'aprendendo') apDone += prog.doneCount;
         else prDone += prog.doneCount;
       }
@@ -301,6 +324,13 @@ export function computeEvolutionSeries(state) {
       const currentActual = actualTotals[phase][disc.id] || 0;
       if (currentActual > histSum && arr.length > 0) {
         arr[arr.length - 1] += currentActual - histSum;
+      } else if (histSum > currentActual && arr.length > 0) {
+        let excess = histSum - currentActual;
+        for (let i = arr.length - 1; i >= 0 && excess > 0; i -= 1) {
+          const cut = Math.min(arr[i], excess);
+          arr[i] -= cut;
+          excess -= cut;
+        }
       }
       weeklyByDisc[disc.id] = arr;
 
@@ -447,12 +477,46 @@ export function layoutDayBlocks(blocks) {
   return laidOut;
 }
 
+function computeDifficultyPercentages(dificil, media, facil) {
+  const total = dificil + media + facil;
+  if (total <= 0) {
+    return { dificilPct: 0, mediaPct: 0, facilPct: 0 };
+  }
+  const entries = [
+    { key: 'dificilPct', count: dificil },
+    { key: 'mediaPct', count: media },
+    { key: 'facilPct', count: facil },
+  ].map((e) => {
+    const exact = (e.count / total) * 100;
+    const base = Math.floor(exact);
+    return { ...e, base, rem: exact - base };
+  });
+
+  let remainder = 100 - entries.reduce((sum, e) => sum + e.base, 0);
+  const byRem = [...entries]
+    .filter((e) => e.count > 0)
+    .sort((a, b) => b.rem - a.rem || b.count - a.count);
+
+  for (let i = 0; i < byRem.length && remainder > 0; i += 1) {
+    byRem[i].base += 1;
+    remainder -= 1;
+  }
+
+  const result = { dificilPct: 0, mediaPct: 0, facilPct: 0 };
+  for (const e of entries) {
+    result[e.key] = e.count > 0 ? e.base : 0;
+  }
+  return result;
+}
+
 export function computeQuestionDifficultyMetrics(state, { phase = 'all' } = {}) {
   const rawLogs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
   const logs =
-    phase === 'aprendendo' || phase === 'praticando'
-      ? rawLogs.filter((entry) => entry && entry.phase === phase)
-      : rawLogs;
+    phase === 'aprendendo'
+      ? rawLogs.filter((entry) => entry && entry.phase === 'aprendendo')
+      : phase === 'praticando'
+        ? rawLogs.filter((entry) => entry && entry.phase !== 'aprendendo')
+        : rawLogs;
   let facil = 0;
   let media = 0;
   let dificil = 0;
@@ -523,15 +587,14 @@ export function computeQuestionDifficultyMetrics(state, { phase = 'all' } = {}) 
   }
 
   const total = facil + media + dificil;
-  const facilPct = total > 0 ? Math.round((facil / total) * 100) : 0;
-  const mediaPct = total > 0 ? Math.round((media / total) * 100) : 0;
-  const dificilPct = total > 0 ? Math.max(0, 100 - facilPct - mediaPct) : 0;
+  const { dificilPct, mediaPct, facilPct } = computeDifficultyPercentages(dificil, media, facil);
 
   const byDiscipline = Array.from(discMap.values()).map((d) => {
     if (d.total > 0) {
-      d.facilPct = Math.round((d.facil / d.total) * 100);
-      d.mediaPct = Math.round((d.media / d.total) * 100);
-      d.dificilPct = Math.max(0, 100 - d.facilPct - d.mediaPct);
+      const pcts = computeDifficultyPercentages(d.dificil, d.media, d.facil);
+      d.facilPct = pcts.facilPct;
+      d.mediaPct = pcts.mediaPct;
+      d.dificilPct = pcts.dificilPct;
       d.difficultyIndex = (d.dificil * 3 + d.media * 1.5) / d.total;
     }
     return d;
@@ -539,14 +602,12 @@ export function computeQuestionDifficultyMetrics(state, { phase = 'all' } = {}) 
 
   const hardestModules = Array.from(modMap.values())
     .map((m) => {
-      const fPct = Math.round((m.facil / m.total) * 100);
-      const mPct = Math.round((m.media / m.total) * 100);
-      const dPct = Math.max(0, 100 - fPct - mPct);
+      const pcts = computeDifficultyPercentages(m.dificil, m.media, m.facil);
       return {
         ...m,
-        facilPct: fPct,
-        mediaPct: mPct,
-        dificilPct: dPct,
+        facilPct: pcts.facilPct,
+        mediaPct: pcts.mediaPct,
+        dificilPct: pcts.dificilPct,
         difficultyScore: (m.dificil * 3 + m.media * 1.5) / m.total,
         hardRefs: m.hardRefs.slice(-6).reverse(),
       };

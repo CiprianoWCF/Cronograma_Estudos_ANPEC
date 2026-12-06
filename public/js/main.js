@@ -1,4 +1,4 @@
-import { exportBackup, loadState, readBackupFile, scheduleSave } from './api.js';
+import { exportBackup, hasPendingSave, loadState, readBackupFile, scheduleSave } from './api.js';
 import { getAnalyticsChartState, renderAnalyticsView } from './analytics.js';
 import { createDisciplinesController } from './disciplines.js';
 import { renderWeeklyGrid } from './grid.js';
@@ -120,7 +120,7 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
   if (skipRender) {
     scheduleSave(appState, true);
   } else {
-    commitChange();
+    commitChange(true);
   }
 }
 
@@ -585,6 +585,12 @@ let stateReloadInFlight = false;
 let stateReloadQueued = false;
 
 async function reloadStateFromDisk() {
+  if (hasPendingSave()) {
+    setTimeout(() => {
+      reloadStateFromDisk();
+    }, 150);
+    return;
+  }
   if (stateReloadInFlight) {
     stateReloadQueued = true;
     return;

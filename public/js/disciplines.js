@@ -6,7 +6,9 @@ import {
   getDisciplineById,
   getItemPriority,
   getItemProgress,
+  getItemRef,
   getSwatch,
+  recordProgressDelta,
   setItemProgressField,
 } from './state.js';
 
@@ -310,7 +312,14 @@ export function createDisciplinesController(deps) {
   board.addEventListener('change', (e) => {
     if (e.target.classList.contains('toggle-included-cb')) {
       const itemId = e.target.dataset.itemId;
-      setItemProgressField(deps.getState(), itemId, { included: e.target.checked });
+      const state = deps.getState();
+      const ref = getItemRef(itemId);
+      const prevProg = ref ? getItemProgress(state, ref.item) : null;
+      const nextIncluded = Boolean(e.target.checked);
+      setItemProgressField(state, itemId, { included: nextIncluded });
+      if (ref && prevProg && prevProg.included !== nextIncluded && prevProg.doneCount > 0) {
+        recordProgressDelta(state, ref.item, nextIncluded ? prevProg.doneCount : -prevProg.doneCount);
+      }
       deps.onMutate();
     }
   });

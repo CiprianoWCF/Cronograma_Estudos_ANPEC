@@ -2,6 +2,12 @@ const statusEl = () => document.getElementById('save-status');
 
 let saveTimer = null;
 let pendingState = null;
+let saveInFlight = false;
+let queuedPayload = null;
+
+export function hasPendingSave() {
+  return saveInFlight || Boolean(saveTimer) || queuedPayload !== null;
+}
 
 function setStatus(text, className = '') {
   const el = statusEl();
@@ -28,24 +34,36 @@ export async function flushSave(state) {
     saveTimer = null;
   }
   pendingState = null;
+  queuedPayload = JSON.stringify(state);
   setStatus('Salvando...', 'is-saving');
 
+  if (saveInFlight) {
+    return;
+  }
+
+  saveInFlight = true;
   try {
-    const res = await fetch('/api/state', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Pauta-Request': '1',
-      },
-      body: JSON.stringify(state),
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+    while (queuedPayload !== null) {
+      const bodyToSend = queuedPayload;
+      queuedPayload = null;
+      const res = await fetch('/api/state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Pauta-Request': '1',
+        },
+        body: bodyToSend,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
     }
     setStatus('Salvo localmente');
   } catch (err) {
     console.error('[Pauta] Erro ao salvar:', err);
     setStatus('Erro ao salvar', 'is-error');
+  } finally {
+    saveInFlight = false;
   }
 }
 

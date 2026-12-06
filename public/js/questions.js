@@ -439,11 +439,10 @@ export function createQuestionsController(deps) {
         ...(noteText ? { note: noteText } : {}),
       }));
 
-      deps.onAddQuestionLogs(entries);
       formState.questionText = '';
       formState.note = '';
       currentPage = 1;
-      render();
+      deps.onAddQuestionLogs(entries);
     });
 
     const searchInput = document.getElementById('qfilter-search');
@@ -492,13 +491,11 @@ export function createQuestionsController(deps) {
       const diffBtn = e.target.closest('[data-qlog-diff]');
       if (diffBtn) {
         deps.onUpdateQuestionDifficulty(id, diffBtn.dataset.qlogDiff);
-        render();
         return;
       }
 
       if (e.target.closest('[data-qlog-delete]')) {
         deps.onDeleteQuestionLog(id);
-        render();
       }
     });
   }

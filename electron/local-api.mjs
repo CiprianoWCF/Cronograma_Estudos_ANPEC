@@ -572,16 +572,37 @@ function recordProgressDeltaLocal(state, itemRef, delta) {
   if (!isPlainObject(state.history)) {
     state.history = {};
   }
-  if (!isPlainObject(state.history[weekIso])) {
-    state.history[weekIso] = { aprendendo: {}, praticando: {} };
-  }
   const phase = itemRef.item.phase;
-  if (!isPlainObject(state.history[weekIso][phase])) {
-    state.history[weekIso][phase] = {};
-  }
   const discId = itemRef.disc.id;
-  const current = Number(state.history[weekIso][phase][discId] || 0);
-  state.history[weekIso][phase][discId] = Math.max(0, current + delta);
+
+  if (delta > 0) {
+    if (!isPlainObject(state.history[weekIso])) {
+      state.history[weekIso] = { aprendendo: {}, praticando: {} };
+    }
+    if (!isPlainObject(state.history[weekIso][phase])) {
+      state.history[weekIso][phase] = {};
+    }
+    const current = Number(state.history[weekIso][phase][discId] || 0);
+    state.history[weekIso][phase][discId] = Math.max(0, current + delta);
+    return;
+  }
+
+  let remainingToDeduct = Math.abs(delta);
+  const weekKeys = Array.from(new Set([weekIso, ...Object.keys(state.history)]))
+    .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+    .sort()
+    .reverse();
+
+  for (const key of weekKeys) {
+    if (remainingToDeduct <= 0) break;
+    const bucket = state.history[key]?.[phase];
+    if (!isPlainObject(bucket)) continue;
+    const current = Math.max(0, Number(bucket[discId] || 0));
+    if (current <= 0) continue;
+    const take = Math.min(current, remainingToDeduct);
+    bucket[discId] = current - take;
+    remainingToDeduct -= take;
+  }
 }
 
 function isAuthorizedRequest(req, apiToken) {
@@ -881,6 +902,7 @@ export async function startLocalApi({
           if (!isPlainObject(draft.progress)) draft.progress = {};
           const existing = isPlainObject(draft.progress[key]) ? draft.progress[key] : {};
           const prevDone = Math.max(0, Math.min(itemRef.item.totalCount, Number(existing.doneCount || 0)));
+          const prevIncluded = existing.included !== undefined ? Boolean(existing.included) : Boolean(itemRef.item.defaultIncluded);
           const next = { ...existing };
           if (body.doneCount !== undefined) next.doneCount = body.doneCount;
           if (body.needsReview !== undefined) next.needsReview = body.needsReview;
@@ -888,8 +910,12 @@ export async function startLocalApi({
           if (body.note !== undefined) next.note = body.note;
           draft.progress[key] = next;
 
-          if (body.doneCount !== undefined) {
-            const delta = body.doneCount - prevDone;
+          const nextDone = Math.max(0, Math.min(itemRef.item.totalCount, Number(next.doneCount || 0)));
+          const nextIncluded = next.included !== undefined ? Boolean(next.included) : Boolean(itemRef.item.defaultIncluded);
+          const effectivePrev = prevIncluded ? prevDone : 0;
+          const effectiveNext = nextIncluded ? nextDone : 0;
+          const delta = effectiveNext - effectivePrev;
+          if (delta !== 0) {
             recordProgressDeltaLocal(draft, itemRef, delta);
           }
 
