@@ -106,6 +106,16 @@ export function createBlockModalController(deps) {
   }
 
   function renderEntries() {
+    const prevBodyScroll = form.scrollTop;
+    const prevChecklistScrolls = new Map();
+    entriesList.querySelectorAll('.study-entry-card').forEach((card) => {
+      const idx = card.dataset.entryIdx;
+      const listEl = card.querySelector('.entry-items-checklist');
+      if (idx !== undefined && listEl) {
+        prevChecklistScrolls.set(idx, listEl.scrollTop);
+      }
+    });
+
     const state = deps.getState();
     const strategy = state.settings?.strategy || 'extensivo';
 
@@ -225,6 +235,15 @@ export function createBlockModalController(deps) {
       .join('');
 
     enhanceAllPopups(entriesList);
+
+    entriesList.querySelectorAll('.study-entry-card').forEach((card) => {
+      const idx = card.dataset.entryIdx;
+      const listEl = card.querySelector('.entry-items-checklist');
+      if (idx !== undefined && listEl && prevChecklistScrolls.has(idx)) {
+        listEl.scrollTop = prevChecklistScrolls.get(idx);
+      }
+    });
+    form.scrollTop = prevBodyScroll;
   }
 
   function openNew({ date, startSlot, endSlot }) {
@@ -243,8 +262,10 @@ export function createBlockModalController(deps) {
     personalCategorySelect.value = 'Saúde & Treino';
     draftEntries = [createDefaultEntry(state)];
     renderEntries();
+    enhanceAllPopups(modal);
 
     modal.hidden = false;
+    form.scrollTop = 0;
     titleInput.focus();
   }
 
@@ -275,8 +296,10 @@ export function createBlockModalController(deps) {
         }))
       : [];
     renderEntries();
+    enhanceAllPopups(modal);
 
     modal.hidden = false;
+    form.scrollTop = 0;
   }
 
   function close() {
