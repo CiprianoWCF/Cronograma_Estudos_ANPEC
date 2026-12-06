@@ -3,6 +3,7 @@ import { getAnalyticsChartState, renderAnalyticsView } from './analytics.js';
 import { createDisciplinesController } from './disciplines.js';
 import { renderWeeklyGrid } from './grid.js';
 import { createBlockModalController } from './modal.js';
+import { initMacosPopups } from './macos-popup.js';
 import { createQuestionsController } from './questions.js';
 import { exportReportPdf, exportReportPng } from './report-export.js';
 import {
@@ -629,6 +630,7 @@ async function init() {
   if (isElectron && isMac) {
     document.body.classList.add('is-macos-electron');
   }
+  initMacosPopups();
   try {
     appState = await loadState();
     renderAll();
