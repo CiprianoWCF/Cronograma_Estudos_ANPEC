@@ -276,12 +276,7 @@ export function recordProgressDelta(state, item, delta) {
     const current = Math.max(0, Number(bucket[discId] || 0));
     if (current <= 0) continue;
     const take = Math.min(current, remainingToDeduct);
-    const nextVal = current - take;
-    if (nextVal <= 0) {
-      delete bucket[discId];
-    } else {
-      bucket[discId] = nextVal;
-    }
+    bucket[discId] = Math.max(0, current - take);
     remainingToDeduct -= take;
   }
 }
