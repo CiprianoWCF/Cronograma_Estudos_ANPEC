@@ -1,4 +1,5 @@
 import { priorityStars } from './anpec-catalog.js';
+import { enhanceAllPopups } from './macos-popup.js';
 import {
   ANPEC_DISCIPLINES,
   createId,
@@ -222,6 +223,8 @@ export function createBlockModalController(deps) {
         `;
       })
       .join('');
+
+    enhanceAllPopups(entriesList);
   }
 
   function openNew({ date, startSlot, endSlot }) {

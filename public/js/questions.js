@@ -1,3 +1,4 @@
+import { enhanceAllPopups } from './macos-popup.js';
 import {
   ANPEC_DISCIPLINES,
   createId,
@@ -85,6 +86,9 @@ export function createQuestionsController(deps) {
   function render() {
     const container = document.getElementById('questions-content');
     if (!container) return;
+
+    const scrollParent = container.closest('.pane-scroll');
+    const prevScrollTop = scrollParent ? scrollParent.scrollTop : 0;
 
     const appState = deps.getState();
     const allLogs = Array.isArray(appState?.questionLogs) ? appState.questionLogs : [];
@@ -365,6 +369,11 @@ export function createQuestionsController(deps) {
         ${paginationHtml}
       </section>
     `;
+
+    enhanceAllPopups(container);
+    if (scrollParent) {
+      scrollParent.scrollTop = prevScrollTop;
+    }
 
     container.querySelectorAll('[data-qphase-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {

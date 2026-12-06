@@ -250,6 +250,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .brand-text {
   display: flex;
   align-items: center;
+  width: 102px;
+  flex-shrink: 0;
 }
 
 .save-status {
@@ -257,6 +259,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   font-weight: 500;
   color: var(--ink-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .save-status.is-saving {
@@ -297,7 +301,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .view-tab.is-active {
   background: var(--glass-bg-strong);
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.35px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 
@@ -320,6 +324,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .week-range-label {
   padding: 0 8px;
+  min-width: 152px;
+  text-align: center;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-primary);
@@ -457,7 +463,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 }
 
 .timer-trigger {
-  min-width: 108px;
+  width: 116px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -545,6 +551,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   border-right: 1px solid var(--border-subtle);
   padding: 14px 12px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -564,6 +571,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 22px;
   padding: 0 6px;
 }
 
@@ -681,7 +689,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .disc-filter-btn.is-selected .disc-filter-name {
   color: var(--apple-blue-selected);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
 }
 
 .disc-filter-left {
@@ -711,6 +719,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   font-size: 11.5px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+  min-width: 38px;
+  text-align: right;
   flex-shrink: 0;
 }
 
@@ -780,9 +790,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 }
 
 .macos-popup-btn.is-compact {
-  width: auto;
-  min-width: 138px;
-  max-width: 210px;
+  width: 172px;
+  flex-shrink: 0;
   height: 30px;
   padding: 0 10px 0 12px;
   font-size: 12.5px;
@@ -925,6 +934,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .pane-scroll {
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 24px 28px 96px;
   max-width: 1140px;
   width: 100%;
@@ -974,6 +984,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   background: var(--bg-window);
   position: relative;
 }
@@ -1638,6 +1649,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 36px;
   flex-wrap: wrap;
 }
 
@@ -1673,7 +1685,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .phase-scope-btn.is-active {
   background: var(--glass-bg-strong);
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.35px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 
@@ -1816,7 +1828,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px rgba(0, 136, 255, 0.30);
   color: var(--apple-blue-selected);
-  font-weight: 600;
+  text-shadow: 0 0 0.35px currentColor;
 }
 
 .disc-subtab-pct {
@@ -1892,7 +1904,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .filter-chip.is-active {
   background: #FFFFFF;
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.35px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 
@@ -2122,6 +2134,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .step-readout {
   padding: 0 7px;
+  min-width: 78px;
+  text-align: center;
   font-size: 11px;
   font-weight: 500;
   color: var(--ink-secondary);
@@ -2141,6 +2155,14 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   white-space: nowrap;
 }
 
+.chip-action-btn[data-action="complete"] {
+  min-width: 78px;
+}
+
+.chip-action-btn[data-action="review"] {
+  min-width: 66px;
+}
+
 .chip-action-btn:hover {
   color: var(--ink-primary);
   box-shadow: var(--glass-shadow-hover);
@@ -2150,14 +2172,14 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   background: rgba(52, 199, 89, 0.14);
   box-shadow: inset 0 0 0 0.5px rgba(52, 199, 89, 0.35);
   color: var(--apple-green-ink);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
 }
 
 .chip-action-btn.is-review {
   background: rgba(255, 141, 40, 0.15);
   box-shadow: inset 0 0 0 0.5px rgba(255, 141, 40, 0.38);
   color: var(--apple-orange-ink);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
 }
 
 /* ==========================================================================
@@ -2255,7 +2277,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .seg-btn.is-active {
   background: #FFFFFF;
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.35px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 
@@ -2424,6 +2446,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   font-family: inherit;
   font-size: 11px;
   font-weight: 500;
+  min-width: 48px;
+  text-align: center;
   padding: 3px 8px;
   border-radius: 5px;
   transition: background 0.1s ease, color 0.1s ease;
@@ -2436,24 +2460,26 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .diff-pill.is-facil.is-active {
   background: rgba(52, 199, 89, 0.20);
   color: var(--apple-green-ink);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
 }
 
 .diff-pill.is-media.is-active {
   background: rgba(255, 141, 40, 0.20);
   color: var(--apple-orange-ink);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
 }
 
 .diff-pill.is-dificil.is-active {
   background: rgba(255, 56, 60, 0.18);
   color: var(--apple-red-ink);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
 }
 
 .question-time-chip {
   font-size: 11px;
   font-weight: 600;
+  min-width: 44px;
+  text-align: center;
   padding: 2.5px 7px;
   border-radius: var(--radius-capsule);
   background: rgba(0, 0, 0, 0.05);
@@ -2462,6 +2488,8 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .question-date-text {
   font-size: 11.5px;
+  min-width: 68px;
+  text-align: right;
 }
 
 /* macOS 27 Pagination Bar (10-per-page Questões) */
@@ -2485,6 +2513,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .pagination-summary {
   font-size: 12px;
   color: var(--ink-secondary);
+  min-width: 148px;
 }
 
 .pagination-controls {
@@ -2495,6 +2524,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .pagination-nav-btn {
   height: 28px;
+  min-width: 72px;
   padding: 0 11px;
   font-size: 12px;
   border-radius: var(--radius-capsule);
@@ -2530,7 +2560,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .pagination-page-btn.is-active {
   background: var(--apple-blue);
   color: #FFFFFF;
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
   box-shadow: 0 1px 3px rgba(0, 136, 255, 0.30);
 }
 
@@ -2609,7 +2639,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .kind-btn.is-active {
   background: #FFFFFF;
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.35px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 
@@ -2737,7 +2767,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .mini-toggle.is-active {
   background: #FFFFFF;
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 
@@ -2745,6 +2775,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   display: flex;
   align-items: center;
   gap: 20px;
+  min-height: 196px;
   flex-wrap: wrap;
 }
 
@@ -3360,6 +3391,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .modal-body {
   padding: 18px 20px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -3686,7 +3718,7 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .mode-chip.is-active {
   background: #FFFFFF;
   color: var(--ink-primary);
-  font-weight: 600;
+  text-shadow: 0 0 0.3px currentColor;
   box-shadow: var(--glass-pill-active);
 }
 

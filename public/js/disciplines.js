@@ -92,6 +92,9 @@ export function createDisciplinesController(deps) {
   }
 
   function render() {
+    const scrollParent = board?.closest('.pane-scroll');
+    const prevScrollTop = scrollParent ? scrollParent.scrollTop : 0;
+
     const state = deps.getState();
     const strategy = state.settings?.strategy || 'extensivo';
 
@@ -244,6 +247,10 @@ export function createDisciplinesController(deps) {
         ${modulesHtml || '<div class="empty-state">Nenhum conteúdo corresponde aos filtros selecionados.</div>'}
       </div>
     `;
+
+    if (scrollParent) {
+      scrollParent.scrollTop = prevScrollTop;
+    }
   }
 
   board.addEventListener('click', (e) => {

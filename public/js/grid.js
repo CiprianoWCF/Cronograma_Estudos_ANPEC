@@ -299,6 +299,8 @@ function blockMatchesFilter(block, filterDisciplineId) {
 }
 
 export function renderWeeklyGrid(container, ctx) {
+  const prevScrollTop = container.scrollTop;
+  const prevScrollLeft = container.scrollLeft;
   closeBlockPreview();
 
   const {
@@ -500,6 +502,9 @@ export function renderWeeklyGrid(container, ctx) {
       ${columnsHtml}
     </div>
   `;
+
+  container.scrollTop = prevScrollTop;
+  container.scrollLeft = prevScrollLeft;
 
   attachGridInteractions(container, {
     state,

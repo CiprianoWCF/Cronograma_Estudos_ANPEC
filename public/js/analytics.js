@@ -58,6 +58,9 @@ export function getAnalyticsChartState(state, weekStart) {
 }
 
 export function renderAnalyticsView(container, badgeEl, state, weekStart, callbacks) {
+  const scrollParent = container?.closest('.pane-scroll');
+  const prevScrollTop = scrollParent ? scrollParent.scrollTop : 0;
+
   const weekDays = getWeekDays(weekStart);
   if (badgeEl) {
     const first = weekDays[0];
@@ -513,6 +516,10 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
       ${reviewHtml}
     </section>
   `;
+
+  if (scrollParent) {
+    scrollParent.scrollTop = prevScrollTop;
+  }
 
   container.querySelectorAll('[data-panel-phase]').forEach((btn) => {
     btn.addEventListener('click', () => {
