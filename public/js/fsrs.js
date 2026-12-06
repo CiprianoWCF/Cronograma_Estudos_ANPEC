@@ -1,7 +1,9 @@
 /**
  * FSRS-5 (Free Spaced Repetition Scheduler) — Pure JavaScript implementation
- * Based on the open-source open-spaced-repetition FSRS-5 algorithm & default weights.
- * Ratings: 1 = Esqueci (Again), 2 = Difícil (Hard), 3 = Bom (Good), 4 = Fácil (Easy)
+ * Based on the open-source open-spaced-repetition FSRS-5 algorithm, with initial
+ * stabilities calibrated for complete study modules (3 / 7 / 14 / 30 days at 90%
+ * target retention) rather than short 10-second flashcards.
+ * Ratings: 1 = Muito difícil (Again), 2 = Difícil (Hard), 3 = Médio (Good), 4 = Fácil (Easy)
  */
 
 export const FSRS_RATINGS = Object.freeze({
@@ -11,8 +13,10 @@ export const FSRS_RATINGS = Object.freeze({
   EASY: 4,
 });
 
+// Initial stabilities w[0..3] calibrated for complete ANPEC modules (3, 7, 14, 30 days at R=90%);
+// dynamics weights w[4..18] preserve the official open-source FSRS-5 forgetting/stability curve.
 export const FSRS_DEFAULT_WEIGHTS = Object.freeze([
-  0.40255, 1.18385, 3.173, 15.69105,
+  3.0, 7.0, 14.0, 30.0,
   7.1949, 0.5345, 1.4604, 0.0046,
   1.54575, 0.1192, 1.01925, 1.9395,
   0.11, 0.29605, 2.2698, 0.2315,
@@ -21,7 +25,10 @@ export const FSRS_DEFAULT_WEIGHTS = Object.freeze([
 
 const DECAY = -0.5;
 const FACTOR = 19 / 81;
-const MIN_STABILITY = 0.1;
+const MIN_STABILITY = 0.5;
+const MIN_INTERVAL_DAYS = 2;
+const LAPSE_MIN_DAYS = 3;
+const LAPSE_MAX_DAYS = 5;
 const MAX_INTERVAL_DAYS = 365;
 
 const RATING_ALIASES = new Map([
@@ -147,17 +154,13 @@ export function computeIntervalDays(stability, desiredRetention = 0.9) {
   const r = clamp(Number(desiredRetention) || 0.9, 0.75, 0.97);
   const s = Math.max(MIN_STABILITY, Number(stability) || MIN_STABILITY);
   const raw = (s / FACTOR) * (Math.pow(r, 1 / DECAY) - 1);
-  return clamp(Math.round(raw), 1, MAX_INTERVAL_DAYS);
+  return clamp(Math.round(raw), MIN_INTERVAL_DAYS, MAX_INTERVAL_DAYS);
 }
 
 export function formatIntervalLabel(days) {
   const d = Math.max(1, Math.round(Number(days) || 1));
   if (d === 1) return '1 dia';
-  if (d < 14) return `${d} dias`;
-  if (d < 30) {
-    const weeks = Math.round(d / 7);
-    return weeks === 1 ? '1 sem.' : `${weeks} sem.`;
-  }
+  if (d < 60) return `${d} dias`;
   const months = Math.round(d / 30);
   return months === 1 ? '1 mês' : `${months} meses`;
 }
@@ -199,7 +202,7 @@ export function applyFsrsReview(
   if (!existingSrs || prevReps <= 0 || !Number.isFinite(Number(existingSrs.stability))) {
     const s = initStability(rating, weights);
     const d = initDifficulty(rating, weights);
-    const intervalDays = rating === 1 ? 1 : computeIntervalDays(s, retention);
+    const intervalDays = computeIntervalDays(s, retention);
     return {
       stability: Number(s.toFixed(3)),
       difficulty: Number(d.toFixed(3)),
@@ -229,23 +232,23 @@ export function applyFsrsReview(
 
   let intervalDays = computeIntervalDays(nextS, retention);
   if (rating === 1) {
-    intervalDays = 1;
+    const lapseMin = retention >= 0.94 ? MIN_INTERVAL_DAYS : LAPSE_MIN_DAYS;
+    const lapseMax = retention <= 0.86 ? 7 : LAPSE_MAX_DAYS;
+    intervalDays = clamp(intervalDays, lapseMin, lapseMax);
+    nextS = Math.max(nextS, intervalDays);
   } else if (rating === 2) {
-    intervalDays = Math.max(1, Math.min(intervalDays, Math.max(2, Math.round(prevS * 1.2))));
+    const lapseCeiling = retention <= 0.86 ? 7 : LAPSE_MAX_DAYS;
+    const hardFloor = Math.max(lapseCeiling + 1, Math.round(prevS * 0.85));
+    const hardCap = Math.max(hardFloor, Math.round(prevS * 1.25));
+    intervalDays = clamp(intervalDays, hardFloor, hardCap);
   } else if (rating === 3) {
-    const hardInterval = computeIntervalDays(
-      elapsedDays === 0 ? sameDayStability(prevS, 2, weights) : nextRecallStability(prevD, prevS, r, 2, weights),
-      retention,
-    );
-    intervalDays = Math.max(intervalDays, hardInterval + (intervalDays <= hardInterval ? 1 : 0));
+    const hardSim = applyFsrsReview(existingSrs, 2, { todayIso, retention, weights });
+    intervalDays = Math.max(intervalDays, hardSim.intervalDays + 1);
   } else if (rating === 4) {
-    const goodInterval = computeIntervalDays(
-      elapsedDays === 0 ? sameDayStability(prevS, 3, weights) : nextRecallStability(prevD, prevS, r, 3, weights),
-      retention,
-    );
-    intervalDays = Math.max(intervalDays, goodInterval + 1);
+    const goodSim = applyFsrsReview(existingSrs, 3, { todayIso, retention, weights });
+    intervalDays = Math.max(intervalDays, goodSim.intervalDays + 2);
   }
-  intervalDays = clamp(intervalDays, 1, MAX_INTERVAL_DAYS);
+  intervalDays = clamp(intervalDays, MIN_INTERVAL_DAYS, MAX_INTERVAL_DAYS);
 
   return {
     stability: Number(nextS.toFixed(3)),
