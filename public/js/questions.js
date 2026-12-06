@@ -17,6 +17,27 @@ const DIFFICULTY_META = {
   dificil: { label: 'Difícil', cls: 'is-dificil' },
 };
 
+const PHASE_SCOPE_META = {
+  all: {
+    label: 'Geral',
+    hint: 'Visão consolidada das questões de Aprendendo e Praticando.',
+    kpiSub: 'Total nas duas fases',
+    historyTitle: 'Histórico geral',
+  },
+  aprendendo: {
+    label: 'Aprendendo',
+    hint: 'Questões feitas durante aulas, leitura e fixação de teoria.',
+    kpiSub: 'Na fase Aprendendo',
+    historyTitle: 'Histórico — Aprendendo',
+  },
+  praticando: {
+    label: 'Praticando',
+    hint: 'Questões das listas de exercícios, provas anteriores e simulados.',
+    kpiSub: 'Na fase Praticando',
+    historyTitle: 'Histórico — Praticando',
+  },
+};
+
 function buildPageNumbers(currentPage, totalPages) {
   if (totalPages <= 7) {
     return Array.from({ length: totalPages }, (_, i) => i + 1);
@@ -32,6 +53,8 @@ function buildPageNumbers(currentPage, totalPages) {
 }
 
 export function createQuestionsController(deps) {
+  let phaseTab = 'all'; // 'all' | 'aprendendo' | 'praticando'
+
   let formState = {
     disciplineId: ANPEC_DISCIPLINES[0].id,
     moduleId: ANPEC_DISCIPLINES[0].modules[0].id,
@@ -43,7 +66,6 @@ export function createQuestionsController(deps) {
 
   let filters = {
     disciplineId: 'all',
-    phase: 'all',
     difficulty: 'all',
     search: '',
   };
@@ -72,17 +94,27 @@ export function createQuestionsController(deps) {
       formState.moduleId = selectedDisc.modules[0].id;
     }
 
-    const totalCount = allLogs.length;
-    const facilCount = allLogs.filter((q) => q.difficulty === 'facil').length;
-    const mediaCount = allLogs.filter((q) => q.difficulty === 'media').length;
-    const dificilCount = allLogs.filter((q) => q.difficulty === 'dificil').length;
+    const totalAllCount = allLogs.length;
+    const totalAprendendoCount = allLogs.filter((q) => q.phase === 'aprendendo').length;
+    const totalPraticandoCount = allLogs.filter((q) => q.phase !== 'aprendendo').length;
+
+    const scopedLogs =
+      phaseTab === 'all'
+        ? allLogs
+        : phaseTab === 'aprendendo'
+          ? allLogs.filter((q) => q.phase === 'aprendendo')
+          : allLogs.filter((q) => q.phase !== 'aprendendo');
+
+    const scopedTotal = scopedLogs.length;
+    const facilCount = scopedLogs.filter((q) => q.difficulty === 'facil').length;
+    const mediaCount = scopedLogs.filter((q) => q.difficulty === 'media').length;
+    const dificilCount = scopedLogs.filter((q) => q.difficulty === 'dificil').length;
 
     const searchLower = filters.search.trim().toLowerCase();
-    const filteredLogs = [...allLogs]
+    const filteredLogs = [...scopedLogs]
       .reverse()
       .filter((entry) => {
         if (filters.disciplineId !== 'all' && entry.disciplineId !== filters.disciplineId) return false;
-        if (filters.phase !== 'all' && entry.phase !== filters.phase) return false;
         if (filters.difficulty !== 'all' && entry.difficulty !== filters.difficulty) return false;
         if (searchLower) {
           const disc = getDisciplineById(entry.disciplineId);
@@ -98,6 +130,8 @@ export function createQuestionsController(deps) {
     const startIdx = (currentPage - 1) * PAGE_SIZE;
     const endIdx = Math.min(startIdx + PAGE_SIZE, filteredLogs.length);
     const pageLogs = filteredLogs.slice(startIdx, endIdx);
+
+    const scopeMeta = PHASE_SCOPE_META[phaseTab] || PHASE_SCOPE_META.all;
 
     const discOptionsHtml = ANPEC_DISCIPLINES.map(
       (d) => `<option value="${d.id}" ${d.id === selectedDisc.id ? 'selected' : ''}>${escapeHtml(d.name)}</option>`,
@@ -117,8 +151,10 @@ export function createQuestionsController(deps) {
     const rowsHtml =
       pageLogs.length === 0
         ? `<div class="empty-state">${
-            totalCount === 0
-              ? 'Nenhuma questão registrada. Use o formulário acima para adicionar questões e classificar a dificuldade.'
+            scopedTotal === 0
+              ? phaseTab === 'all'
+                ? 'Nenhuma questão registrada. Use o formulário acima para adicionar questões e classificar a dificuldade.'
+                : `Nenhuma questão registrada na fase ${scopeMeta.label}. Adicione acima para começar.`
               : 'Nenhuma questão corresponde aos filtros selecionados.'
           }</div>`
         : pageLogs
@@ -135,7 +171,7 @@ export function createQuestionsController(deps) {
                     <div class="question-log-top">
                       <span class="disc-swatch" style="background:${sw.color}"></span>
                       <span class="question-ref-badge">${escapeHtml(entry.questionRef)}</span>
-                      <span class="question-phase-tag">${phaseLabel}</span>
+                      ${phaseTab === 'all' ? `<span class="question-phase-tag is-${entry.phase === 'aprendendo' ? 'aprendendo' : 'praticando'}">${phaseLabel}</span>` : ''}
                       <span class="question-mod-text">${escapeHtml(disc.shortName)} · ${escapeHtml(mod?.name || entry.moduleId)}</span>
                     </div>
                     ${
@@ -209,10 +245,29 @@ export function createQuestionsController(deps) {
           : '';
 
     container.innerHTML = `
+      <!-- Phase Scope Switcher (Geral | Aprendendo | Praticando) -->
+      <div class="phase-scope-bar">
+        <div class="phase-scope-segmented" role="tablist" aria-label="Filtrar questões por fase">
+          <button type="button" role="tab" aria-selected="${phaseTab === 'all'}" class="phase-scope-btn ${phaseTab === 'all' ? 'is-active' : ''}" data-qphase-tab="all">
+            <span>Geral</span>
+            <span class="phase-count-badge tabular">${totalAllCount}</span>
+          </button>
+          <button type="button" role="tab" aria-selected="${phaseTab === 'aprendendo'}" class="phase-scope-btn ${phaseTab === 'aprendendo' ? 'is-active' : ''}" data-qphase-tab="aprendendo">
+            <span>Aprendendo</span>
+            <span class="phase-count-badge tabular">${totalAprendendoCount}</span>
+          </button>
+          <button type="button" role="tab" aria-selected="${phaseTab === 'praticando'}" class="phase-scope-btn ${phaseTab === 'praticando' ? 'is-active' : ''}" data-qphase-tab="praticando">
+            <span>Praticando</span>
+            <span class="phase-count-badge tabular">${totalPraticandoCount}</span>
+          </button>
+        </div>
+        <span class="phase-scope-hint">${escapeHtml(scopeMeta.hint)}</span>
+      </div>
+
       <section class="analytics-panel question-form-card">
         <div class="question-form-head">
           <div>
-            <h2>Adicionar questões</h2>
+            <h2>${phaseTab === 'all' ? 'Adicionar questões' : `Adicionar questões — ${scopeMeta.label}`}</h2>
             <p class="chart-sub">Escolha a disciplina, o módulo, a fase e informe um ou mais códigos separados por vírgula.</p>
           </div>
         </div>
@@ -268,40 +323,35 @@ export function createQuestionsController(deps) {
       <div class="kpi-grid questions-kpi-grid">
         <div class="kpi-card">
           <div class="kpi-label">Registradas</div>
-          <div class="kpi-value">${totalCount}</div>
-          <div class="kpi-sub">Total no histórico</div>
+          <div class="kpi-value">${scopedTotal}</div>
+          <div class="kpi-sub">${escapeHtml(scopeMeta.kpiSub)}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Fáceis</div>
           <div class="kpi-value is-diff-facil">${facilCount}</div>
-          <div class="kpi-sub">${totalCount > 0 ? Math.round((facilCount / totalCount) * 100) : 0}% do total</div>
+          <div class="kpi-sub">${scopedTotal > 0 ? Math.round((facilCount / scopedTotal) * 100) : 0}% do total</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Médias</div>
           <div class="kpi-value is-diff-media">${mediaCount}</div>
-          <div class="kpi-sub">${totalCount > 0 ? Math.round((mediaCount / totalCount) * 100) : 0}% do total</div>
+          <div class="kpi-sub">${scopedTotal > 0 ? Math.round((mediaCount / scopedTotal) * 100) : 0}% do total</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Difíceis</div>
           <div class="kpi-value is-diff-dificil">${dificilCount}</div>
-          <div class="kpi-sub">${totalCount > 0 ? Math.round((dificilCount / totalCount) * 100) : 0}% do total</div>
+          <div class="kpi-sub">${scopedTotal > 0 ? Math.round((dificilCount / scopedTotal) * 100) : 0}% do total</div>
         </div>
       </div>
 
       <section class="analytics-panel questions-history-panel">
         <div class="questions-list-head">
           <div>
-            <h2>Histórico (${filteredLogs.length})</h2>
+            <h2>${escapeHtml(scopeMeta.historyTitle)} (${filteredLogs.length})</h2>
             <p class="chart-sub">Exibição em blocos de ${PAGE_SIZE} questões para manter a leitura limpa.</p>
           </div>
           <div class="questions-filter-bar">
             <input id="qfilter-search" type="search" class="text-input compact-input" value="${escapeHtml(filters.search)}" placeholder="Buscar questão ou módulo..." />
             <select id="qfilter-disc" class="select-input compact-select">${filterDiscOptionsHtml}</select>
-            <select id="qfilter-phase" class="select-input compact-select">
-              <option value="all" ${filters.phase === 'all' ? 'selected' : ''}>Todas as fases</option>
-              <option value="aprendendo" ${filters.phase === 'aprendendo' ? 'selected' : ''}>Aprendendo</option>
-              <option value="praticando" ${filters.phase === 'praticando' ? 'selected' : ''}>Praticando</option>
-            </select>
             <select id="qfilter-diff" class="select-input compact-select">
               <option value="all" ${filters.difficulty === 'all' ? 'selected' : ''}>Todas as dificuldades</option>
               <option value="dificil" ${filters.difficulty === 'dificil' ? 'selected' : ''}>Difícil</option>
@@ -315,6 +365,19 @@ export function createQuestionsController(deps) {
         ${paginationHtml}
       </section>
     `;
+
+    container.querySelectorAll('[data-qphase-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.qphaseTab;
+        if (nextTab === phaseTab) return;
+        phaseTab = nextTab;
+        if (nextTab === 'aprendendo' || nextTab === 'praticando') {
+          formState.phase = nextTab;
+        }
+        currentPage = 1;
+        render();
+      });
+    });
 
     const discSel = document.getElementById('qform-disc');
     const modSel = document.getElementById('qform-mod');
@@ -398,12 +461,6 @@ export function createQuestionsController(deps) {
 
     document.getElementById('qfilter-disc').addEventListener('change', (e) => {
       filters.disciplineId = e.target.value;
-      currentPage = 1;
-      render();
-    });
-
-    document.getElementById('qfilter-phase').addEventListener('change', (e) => {
-      filters.phase = e.target.value;
       currentPage = 1;
       render();
     });

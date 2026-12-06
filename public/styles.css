@@ -1458,6 +1458,80 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   gap: 8px;
 }
 
+/* Phase Scope Bar (Geral | Aprendendo | Praticando) */
+.phase-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.phase-scope-segmented {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.055);
+  padding: 3px;
+  border-radius: var(--radius-capsule);
+  box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.08);
+  gap: 2px;
+}
+
+.phase-scope-btn {
+  border: 0;
+  background: transparent;
+  padding: 5.5px 14px;
+  border-radius: var(--radius-capsule);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  white-space: nowrap;
+}
+
+.phase-scope-btn:hover {
+  color: var(--ink-primary);
+}
+
+.phase-scope-btn.is-active {
+  background: var(--glass-bg-strong);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: var(--glass-pill-active);
+}
+
+.phase-count-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-capsule);
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--ink-secondary);
+}
+
+.phase-scope-btn.is-active .phase-count-badge {
+  background: var(--accent-soft);
+  color: var(--apple-blue-selected);
+}
+
+.phase-scope-hint {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.question-phase-tag.is-aprendendo {
+  background: rgba(0, 136, 255, 0.10);
+  color: var(--apple-blue-selected);
+}
+
+.question-phase-tag.is-praticando {
+  background: rgba(0, 179, 191, 0.12);
+  color: #007A82;
+}
+
 /* ==========================================================================
    Grouped Panels & KPI Cards (macOS System Settings / Health Style)
    ========================================================================== */
@@ -2605,6 +2679,10 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   gap: 20px;
 }
 
+.prio-single-col {
+  max-width: 560px;
+}
+
 .prio-col-box {
   display: flex;
   flex-direction: column;
@@ -2979,6 +3057,10 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.anpec-disc-bars.is-single {
+  grid-template-columns: 1fr;
 }
 
 .mini-progress-block {

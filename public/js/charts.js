@@ -99,9 +99,10 @@ export function renderTimePieChartMarkup(timeData) {
   `;
 }
 
-export function renderDisciplineProgressSvg(byDiscipline) {
+export function renderDisciplineProgressSvg(byDiscipline, { phase = 'all' } = {}) {
   const width = 460;
-  const rowHeight = 46;
+  const singlePhase = phase === 'aprendendo' || phase === 'praticando';
+  const rowHeight = singlePhase ? 36 : 46;
   const topPad = 14;
   const height = topPad + ANPEC_DISCIPLINES.length * rowHeight + 24;
   const labelW = 128;
@@ -113,6 +114,23 @@ export function renderDisciplineProgressSvg(byDiscipline) {
     const apPct = entry && entry.aprendendo.includedCount > 0 ? Math.round((entry.aprendendo.doneCount / entry.aprendendo.includedCount) * 100) : 0;
     const prPct = entry && entry.praticando.includedCount > 0 ? Math.round((entry.praticando.doneCount / entry.praticando.includedCount) * 100) : 0;
     const y = topPad + idx * rowHeight;
+
+    if (singlePhase) {
+      const pct = phase === 'aprendendo' ? apPct : prPct;
+      const phaseLabel = phase === 'aprendendo' ? 'Aprendendo' : 'Praticando';
+      const fillOpacity = phase === 'aprendendo' ? '1' : '0.78';
+      return `
+        <g transform="translate(0, ${y})">
+          <rect x="0" y="5" width="8" height="20" rx="2" fill="${sw.color}" />
+          <text x="14" y="19" class="svg-label-strong">${escapeHtml(disc.name)}</text>
+          <rect x="${labelW}" y="9" width="${barW}" height="12" rx="6" fill="rgba(0, 0, 0, 0.06)" />
+          <rect x="${labelW}" y="9" width="${Math.max(pct > 0 ? 4 : 0, (barW * pct) / 100).toFixed(1)}" height="12" rx="6" fill="${sw.color}" fill-opacity="${fillOpacity}">
+            <title>${escapeHtml(disc.name)} — ${phaseLabel}: ${pct}%</title>
+          </rect>
+          <text x="${labelW + barW + 10}" y="19" class="svg-value">${pct}%</text>
+        </g>
+      `;
+    }
 
     return `
       <g transform="translate(0, ${y})">
@@ -133,20 +151,39 @@ export function renderDisciplineProgressSvg(byDiscipline) {
     `;
   }).join('');
 
+  const legendHtml =
+    phase === 'aprendendo'
+      ? `
+        <g transform="translate(${labelW}, ${height - 10})">
+          <rect x="0" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" />
+          <text x="15" y="-1" class="svg-legend-text">Aprendendo (atividades concluídas)</text>
+        </g>
+      `
+      : phase === 'praticando'
+        ? `
+          <g transform="translate(${labelW}, ${height - 10})">
+            <rect x="0" y="-8" width="10" height="8" rx="2.5" fill="#00B3BF" />
+            <text x="15" y="-1" class="svg-legend-text">Praticando (questões das listas)</text>
+          </g>
+        `
+        : `
+          <g transform="translate(${labelW}, ${height - 10})">
+            <rect x="0" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" />
+            <text x="15" y="-1" class="svg-legend-text">Aprendendo (atividades)</text>
+            <rect x="155" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" fill-opacity="0.48" />
+            <text x="170" y="-1" class="svg-legend-text">Praticando (questões)</text>
+          </g>
+        `;
+
   return `
-    <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Progresso por matéria em Aprendendo e Praticando">
+    <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Progresso por matéria">
       ${rowsHtml}
-      <g transform="translate(${labelW}, ${height - 10})">
-        <rect x="0" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" />
-        <text x="15" y="-1" class="svg-legend-text">Aprendendo (atividades)</text>
-        <rect x="155" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" fill-opacity="0.48" />
-        <text x="170" y="-1" class="svg-legend-text">Praticando (questões)</text>
-      </g>
+      ${legendHtml}
     </svg>
   `;
 }
 
-export function renderPriorityBreakdownMarkup(aprendendo, praticando) {
+export function renderPriorityBreakdownMarkup(aprendendo, praticando, { phase = 'all' } = {}) {
   const renderCol = (title, stats, unit, barColor) => {
     const rows = [
       { lvl: 3, label: 'Alta (✪✪✪)' },
@@ -177,6 +214,13 @@ export function renderPriorityBreakdownMarkup(aprendendo, praticando) {
       </div>
     `;
   };
+
+  if (phase === 'aprendendo') {
+    return `<div class="prio-single-col">${renderCol('Aprendendo — Tópicos por prioridade', aprendendo, 'ativ.', 'var(--accent)')}</div>`;
+  }
+  if (phase === 'praticando') {
+    return `<div class="prio-single-col">${renderCol('Praticando — Listas por prioridade', praticando, 'quest.', 'var(--apple-teal)')}</div>`;
+  }
 
   return `
     <div class="prio-two-col">

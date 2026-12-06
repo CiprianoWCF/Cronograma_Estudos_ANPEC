@@ -447,8 +447,12 @@ export function layoutDayBlocks(blocks) {
   return laidOut;
 }
 
-export function computeQuestionDifficultyMetrics(state) {
-  const logs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+export function computeQuestionDifficultyMetrics(state, { phase = 'all' } = {}) {
+  const rawLogs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+  const logs =
+    phase === 'aprendendo' || phase === 'praticando'
+      ? rawLogs.filter((entry) => entry && entry.phase === phase)
+      : rawLogs;
   let facil = 0;
   let media = 0;
   let dificil = 0;
