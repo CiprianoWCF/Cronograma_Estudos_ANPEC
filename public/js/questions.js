@@ -63,6 +63,7 @@ export function createQuestionsController(deps) {
     questionText: '',
     difficulty: 'media',
     note: '',
+    includeInReview: false,
   };
 
   let filters = {
@@ -185,6 +186,12 @@ export function createQuestionsController(deps) {
                     }
                   </div>
                   <div class="question-log-meta">
+                    <button
+                      type="button"
+                      class="qlog-review-btn ${entry.includeInReview ? 'is-active' : ''}"
+                      data-qlog-toggle-review="1"
+                      title="${entry.includeInReview ? 'Remover das observações de revisão deste módulo' : 'Incluir esta questão nas observações da revisão deste módulo no calendário'}"
+                    >${entry.includeInReview ? 'Na revisão ★' : 'Rever na revisão'}</button>
                     <div class="diff-inline-group" role="group" aria-label="Alterar dificuldade">
                       ${['facil', 'media', 'dificil']
                         .map(
@@ -319,6 +326,10 @@ export function createQuestionsController(deps) {
           </div>
 
           <div class="question-form-actions">
+            <label class="qform-review-toggle ${formState.includeInReview ? 'is-checked' : ''}">
+              <input id="qform-include-review" type="checkbox" ${formState.includeInReview ? 'checked' : ''} />
+              <span>Incluir na revisão do módulo</span>
+            </label>
             <button type="submit" class="primary-btn">Adicionar questões</button>
           </div>
         </form>
@@ -412,6 +423,12 @@ export function createQuestionsController(deps) {
       formState.note = noteInput.value;
     });
 
+    const includeReviewCb = document.getElementById('qform-include-review');
+    includeReviewCb?.addEventListener('change', () => {
+      formState.includeInReview = Boolean(includeReviewCb.checked);
+      includeReviewCb.closest('.qform-review-toggle')?.classList.toggle('is-checked', formState.includeInReview);
+    });
+
     container.querySelectorAll('[data-qphase]').forEach((btn) => {
       btn.addEventListener('click', () => {
         formState.phase = btn.dataset.qphase;
@@ -446,10 +463,12 @@ export function createQuestionsController(deps) {
         difficulty: formState.difficulty,
         elapsedSeconds: 0,
         ...(noteText ? { note: noteText } : {}),
+        ...(formState.includeInReview ? { includeInReview: true } : {}),
       }));
 
       formState.questionText = '';
       formState.note = '';
+      formState.includeInReview = false;
       currentPage = 1;
       deps.onAddQuestionLogs(entries);
     });
@@ -500,6 +519,11 @@ export function createQuestionsController(deps) {
       const diffBtn = e.target.closest('[data-qlog-diff]');
       if (diffBtn) {
         deps.onUpdateQuestionDifficulty(id, diffBtn.dataset.qlogDiff);
+        return;
+      }
+
+      if (e.target.closest('[data-qlog-toggle-review]')) {
+        deps.onToggleQuestionReview?.(id);
         return;
       }
 

@@ -177,6 +177,35 @@ export function createReviewsController(deps) {
                   ? `<span class="fsrs-hard-hint">${entry.hardCount} ${entry.hardCount === 1 ? 'questão difícil' : 'questões difíceis'}</span>`
                   : '';
 
+              const flaggedQuestions = Array.isArray(entry.reviewQuestions) ? entry.reviewQuestions : [];
+              const flaggedHtml =
+                flaggedQuestions.length > 0
+                  ? `
+                    <div class="fsrs-flagged-questions">
+                      <span class="fsrs-flagged-label">Questões para revisitar:</span>
+                      <div class="fsrs-flagged-chips">
+                        ${flaggedQuestions
+                          .map((q) => {
+                            const tip = q.note ? `${q.questionRef} — ${q.note}` : `${q.questionRef} (${q.difficulty})`;
+                            return `
+                              <span class="fsrs-flagged-chip" title="${escapeHtml(tip)}">
+                                <span>${escapeHtml(q.questionRef)}</span>
+                                <button
+                                  type="button"
+                                  class="fsrs-flagged-uncheck"
+                                  data-unflag-qlog="${escapeHtml(q.id)}"
+                                  title="Marcar como revisitada (remover da revisão)"
+                                  aria-label="Marcar ${escapeHtml(q.questionRef)} como revisitada"
+                                >×</button>
+                              </span>
+                            `;
+                          })
+                          .join('')}
+                      </div>
+                    </div>
+                  `
+                  : '';
+
               return `
                 <article
                   class="fsrs-review-card"
@@ -219,6 +248,8 @@ export function createReviewsController(deps) {
                     <span class="tabular-muted">${reps} ${reps === 1 ? 'revisão' : 'revisões'}</span>
                   </div>
 
+                  ${flaggedHtml}
+
                   <div class="fsrs-rating-prompt">Dificuldade geral de ${escapeHtml(entry.stageMeta.label)} nesta revisão:</div>
                   <div class="fsrs-rating-bar" role="group" aria-label="Informar dificuldade geral do módulo">
                     ${renderRatingButtonsHtml(entry.previews)}
@@ -257,6 +288,15 @@ export function createReviewsController(deps) {
                           <span class="fsrs-upcoming-title">${escapeHtml(entry.mod.name)}</span>
                           ${getStageTagMarkup(entry.stage, entry.stageMeta)}
                           <span class="tabular-muted">${escapeHtml(entry.disc.name)}</span>
+                          ${
+                            Array.isArray(entry.reviewQuestions) && entry.reviewQuestions.length > 0
+                              ? `<span class="fsrs-flagged-inline" title="Questões marcadas para revisitar">Rever: ${escapeHtml(
+                                  Array.from(new Set(entry.reviewQuestions.map((q) => q.questionRef)))
+                                    .slice(0, 4)
+                                    .join(', '),
+                                )}</span>`
+                              : ''
+                          }
                         </div>
                         <div class="fsrs-upcoming-right">
                           <span class="tabular-muted">Retenção: ${entry.retrievabilityPct}%</span>
@@ -728,6 +768,15 @@ export function createReviewsController(deps) {
       btn.addEventListener('click', () => {
         const nextPaused = btn.dataset.togglePauseAprendendo === 'true';
         deps.onUpdateReviewSchedule({ pauseAprendendo: nextPaused });
+      });
+    });
+
+    container.querySelectorAll('[data-unflag-qlog]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const logId = btn.dataset.unflagQlog;
+        if (logId && typeof deps.onUnflagReviewQuestion === 'function') {
+          deps.onUnflagReviewQuestion(logId);
+        }
       });
     });
   }

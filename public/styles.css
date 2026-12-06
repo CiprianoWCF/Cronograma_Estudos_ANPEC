@@ -4546,6 +4546,149 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   background: rgba(255, 255, 255, 0.82);
 }
 
+/* Flagged questions for module review */
+.question-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.qform-review-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: var(--radius-capsule);
+  background: rgba(0, 0, 0, 0.04);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.qform-review-toggle input[type='checkbox'] {
+  accent-color: #6155F5;
+  margin: 0;
+  cursor: pointer;
+}
+
+.qform-review-toggle.is-checked {
+  background: rgba(97, 85, 245, 0.12);
+  color: #4B3FE0;
+  font-weight: 600;
+}
+
+.qlog-review-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: rgba(0, 0, 0, 0.045);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.qlog-review-btn:hover {
+  background: rgba(97, 85, 245, 0.12);
+  color: #4B3FE0;
+}
+
+.qlog-review-btn.is-active {
+  background: rgba(97, 85, 245, 0.14);
+  color: #4B3FE0;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px rgba(97, 85, 245, 0.28);
+}
+
+.fsrs-flagged-questions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(97, 85, 245, 0.065);
+  box-shadow: inset 0 0 0 0.5px rgba(97, 85, 245, 0.18);
+}
+
+.fsrs-flagged-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4B3FE0;
+}
+
+.fsrs-flagged-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fsrs-flagged-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-capsule);
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 0.5px rgba(97, 85, 245, 0.26);
+  font-size: 11px;
+  font-weight: 600;
+  color: #4B3FE0;
+}
+
+.fsrs-flagged-uncheck {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 0 1px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.fsrs-flagged-uncheck:hover {
+  opacity: 1;
+}
+
+.fsrs-flagged-inline {
+  font-size: 11px;
+  font-weight: 600;
+  color: #4B3FE0;
+  background: rgba(97, 85, 245, 0.10);
+  padding: 1.5px 7px;
+  border-radius: var(--radius-capsule);
+}
+
+.preview-flagged-questions {
+  margin: 4px 0 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(97, 85, 245, 0.09);
+  color: #4B3FE0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.block-entry-questions {
+  font-size: 10px;
+  font-weight: 600;
+  color: #4B3FE0;
+  padding-left: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (max-width: 900px) {
   .fsrs-schedule-controls,
   .fsrs-rating-bar {

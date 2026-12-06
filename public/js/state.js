@@ -898,6 +898,19 @@ export function removeModuleFromFsrs(state, moduleId, stage = REVIEW_STAGES.APRE
   return removed;
 }
 
+export function getModuleReviewQuestions(state, disciplineId, moduleId) {
+  const logs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+  const out = [];
+  for (let i = logs.length - 1; i >= 0; i -= 1) {
+    const q = logs[i];
+    if (!q || !q.includeInReview) continue;
+    if (q.disciplineId === disciplineId && q.moduleId === moduleId) {
+      out.push(q);
+    }
+  }
+  return out;
+}
+
 export function computeFsrsQueue(
   state,
   { stage = 'all', disciplineId = 'all', todayIso = getLocalTodayIso() } = {},
@@ -1062,6 +1075,7 @@ export function computeFsrsQueue(
           prereqReady,
           hardCount: diffCounts.hard,
           mediumCount: diffCounts.medium,
+          reviewQuestions: getModuleReviewQuestions(state, disc.id, mod.id),
         };
 
         totalScheduled += 1;
@@ -1231,12 +1245,27 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
   if (stageCounts.praticando_l1 > 0) breakdownParts.push(`${stageCounts.praticando_l1} Lista 1`);
   if (stageCounts.praticando_l2 > 0) breakdownParts.push(`${stageCounts.praticando_l2} Lista 2`);
 
-  const autoNotes =
+  const baseAutoNotes =
     weekReviews.length > 0
       ? `Meio período reservado para revisão FSRS (${breakdownParts.join(' · ')} na semana). Arraste ou edite para ajustar ao seu horário.`
       : sched.pauseAprendendo
         ? 'Meio período reservado para revisões de Praticando (Lista 1 e Lista 2). Revisões do Aprendendo estão pausadas.'
         : 'Meio período reservado para revisões de módulos (FSRS). Comece pela etapa Aprendendo (sem listas do Praticando) e adicione Lista 1 e Lista 2 quando chegar nessas etapas.';
+
+  const buildReviewQuestionsNoteSuffix = (entriesList) => {
+    const parts = [];
+    for (const en of entriesList || []) {
+      const flagged = getModuleReviewQuestions(state, en.disciplineId, en.moduleId);
+      if (flagged.length === 0) continue;
+      const d = getDisciplineById(en.disciplineId);
+      const m = getModuleById(en.disciplineId, en.moduleId);
+      const refs = Array.from(new Set(flagged.map((q) => q.questionRef))).slice(0, 8);
+      parts.push(`${d?.shortName || en.disciplineId} (${m?.name || en.moduleId}): ${refs.join(', ')}`);
+    }
+    return parts.length > 0 ? `\nQuestões para revisitar: ${parts.join(' · ')}` : '';
+  };
+
+  const autoNotes = `${baseAutoNotes}${buildReviewQuestionsNoteSuffix(autoEntries)}`;
 
   const existing = state.blocks.find((b) => b.id === blockId || (b.isReviewBlock && weekSet.has(b.date)));
 

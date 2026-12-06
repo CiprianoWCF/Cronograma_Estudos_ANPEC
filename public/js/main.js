@@ -199,6 +199,18 @@ const questionsCtrl = createQuestionsController({
     target.difficulty = nextDifficulty;
     commitChange(true);
   },
+  onToggleQuestionReview: (logId) => {
+    if (!Array.isArray(appState.questionLogs)) return;
+    const target = appState.questionLogs.find((q) => q.id === logId);
+    if (!target) return;
+    target.includeInReview = !target.includeInReview;
+    commitChange(true);
+    showToast(
+      target.includeInReview
+        ? `${target.questionRef} incluída nas observações da revisão do módulo.`
+        : `${target.questionRef} removida das observações de revisão.`,
+    );
+  },
   onDeleteQuestionLog: (logId) => {
     if (!Array.isArray(appState.questionLogs)) return;
     appState.questionLogs = appState.questionLogs.filter((q) => q.id !== logId);
@@ -292,6 +304,14 @@ const reviewsCtrl = createReviewsController({
   onGoToContent: (discId, modId) => {
     setActiveView('disciplines');
     disciplinesCtrl.setDisciplineAndModule(discId, modId);
+  },
+  onUnflagReviewQuestion: (logId) => {
+    if (!Array.isArray(appState.questionLogs)) return;
+    const target = appState.questionLogs.find((q) => q.id === logId);
+    if (!target) return;
+    target.includeInReview = false;
+    commitChange(true);
+    showToast(`${target.questionRef} marcada como revisitada.`);
   },
 });
 

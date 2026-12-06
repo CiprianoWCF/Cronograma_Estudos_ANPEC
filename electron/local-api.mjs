@@ -355,6 +355,11 @@ function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}
           : existing.note !== undefined
             ? { note: existing.note }
             : {}),
+        ...(input.includeInReview !== undefined
+          ? { includeInReview: input.includeInReview }
+          : existing.includeInReview !== undefined
+            ? { includeInReview: existing.includeInReview }
+            : {}),
       }
     : {
         id,
@@ -366,6 +371,7 @@ function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}
         difficulty: input.difficulty,
         elapsedSeconds: input.elapsedSeconds !== undefined ? input.elapsedSeconds : 0,
         ...(input.note !== undefined ? { note: input.note } : {}),
+        ...(input.includeInReview !== undefined ? { includeInReview: input.includeInReview } : {}),
       };
 
   if (!isValidCalendarDate(candidate.date)) {
@@ -415,6 +421,9 @@ function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}
     if (typeof candidate.note !== 'string' || candidate.note.length > 500) {
       throw new ApiError(400, 'Campo "note" deve ser texto com no máximo 500 caracteres.');
     }
+  }
+  if (candidate.includeInReview !== undefined && typeof candidate.includeInReview !== 'boolean') {
+    throw new ApiError(400, 'Campo "includeInReview" deve ser booleano (true ou false).');
   }
 
   return candidate;
@@ -1303,7 +1312,17 @@ export async function startLocalApi({
           if (!isPlainObject(body)) {
             throw new ApiError(400, 'Corpo de atualização deve ser um objeto JSON.');
           }
-          const allowed = ['date', 'disciplineId', 'moduleId', 'phase', 'questionRef', 'difficulty', 'elapsedSeconds', 'note'];
+          const allowed = [
+            'date',
+            'disciplineId',
+            'moduleId',
+            'phase',
+            'questionRef',
+            'difficulty',
+            'elapsedSeconds',
+            'note',
+            'includeInReview',
+          ];
           if (!allowed.some((k) => body[k] !== undefined)) {
             throw new ApiError(400, 'Nenhum campo válido informado para atualização.');
           }

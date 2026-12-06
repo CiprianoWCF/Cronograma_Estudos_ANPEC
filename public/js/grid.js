@@ -7,6 +7,7 @@ import {
   getItemProgress,
   getItemRef,
   getModuleById,
+  getModuleReviewQuestions,
   getSwatch,
   getWeekDays,
   getWeekReviewConflicts,
@@ -106,12 +107,25 @@ function buildPreviewPopoverHtml(block, state) {
                     .join('')}
                 </ul>`;
 
+          const flaggedForMod = block.isReviewBlock
+            ? getModuleReviewQuestions(state, entry.disciplineId, entry.moduleId)
+            : [];
+          const flaggedPopoverHtml =
+            flaggedForMod.length > 0
+              ? `<div class="preview-flagged-questions"><strong>Revisitar questões:</strong> ${escapeHtml(
+                  Array.from(new Set(flaggedForMod.map((q) => q.questionRef)))
+                    .slice(0, 8)
+                    .join(', '),
+                )}</div>`
+              : '';
+
           return `
             <div class="preview-module-group">
               <div class="preview-module-head">
                 <span class="disc-swatch" style="background: ${sw.color}"></span>
                 <span class="preview-module-name">${escapeHtml(modTitle)}</span>
               </div>
+              ${flaggedPopoverHtml}
               ${lessonsHtml}
             </div>
           `;
@@ -343,7 +357,12 @@ export function renderWeeklyGrid(container, ctx) {
         dayReviews.length > 0
           ? `Revisões FSRS (${dayReviews.length}): ${dayReviews
               .slice(0, 5)
-              .map((r) => `${r.disc.shortName} — ${r.mod.name} (${r.stageMeta.shortLabel})`)
+              .map((r) => {
+                const refs = Array.isArray(r.reviewQuestions) && r.reviewQuestions.length > 0
+                  ? ` [Rever: ${Array.from(new Set(r.reviewQuestions.map((q) => q.questionRef))).slice(0, 3).join(', ')}]`
+                  : '';
+                return `${r.disc.shortName} — ${r.mod.name} (${r.stageMeta.shortLabel})${refs}`;
+              })
               .join(' | ')}`
           : '';
       const isToday = day.iso === todayIso;
@@ -434,11 +453,25 @@ export function renderWeeklyGrid(container, ctx) {
                       const m = getModuleById(entry.disciplineId, entry.moduleId);
                       const sw = getSwatch(d?.colorKey || 'cobalt');
                       const label = m ? `${d?.shortName || d?.name || ''} — ${m.name}` : d?.name || 'Disciplina';
+                      const flaggedRefs = isReviewBlock
+                        ? Array.from(
+                            new Set(
+                              getModuleReviewQuestions(state, entry.disciplineId, entry.moduleId).map(
+                                (q) => q.questionRef,
+                              ),
+                            ),
+                          ).slice(0, 4)
+                        : [];
                       return `
                         <div class="block-entry-chip">
                           <span class="block-entry-dot" style="background: ${sw.color}"></span>
                           <span class="block-entry-text">${escapeHtml(label)}</span>
                         </div>
+                        ${
+                          flaggedRefs.length > 0
+                            ? `<div class="block-entry-questions" title="Questões marcadas para revisitar">Rever: ${escapeHtml(flaggedRefs.join(', '))}</div>`
+                            : ''
+                        }
                       `;
                     })
                     .join('')}

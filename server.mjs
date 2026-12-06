@@ -110,6 +110,9 @@ function validateQuestionLogItem(entry) {
   if (entry.note !== undefined && (typeof entry.note !== 'string' || entry.note.length > 500)) {
     return false;
   }
+  if (entry.includeInReview !== undefined && typeof entry.includeInReview !== 'boolean') {
+    return false;
+  }
   return true;
 }
 
