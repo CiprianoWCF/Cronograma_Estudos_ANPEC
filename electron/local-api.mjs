@@ -18,15 +18,20 @@ import {
   computeFsrsQueue,
   ensureModuleStageFsrsOnProgress,
   getItemReviewStage,
+  getModuleStageStats,
+  getReviewScheduleSettings,
+  getWeekStart,
   moduleHasReviewStage,
   normalizeReviewStage,
+  parseLocalDate,
   removeModuleFromFsrs,
   reviewModuleWithFsrs,
+  toISODate,
 } from '../public/js/state.js';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const QUESTION_REF_RE = /^\d{4}\/Q\d+$/;
+const QUESTION_REF_RE = /^(\d{4})\/Q(\d{1,2})$/;
 const VALID_PHASES = new Set(['aprendendo', 'praticando']);
 const VALID_DISCIPLINE_IDS = new Set(ANPEC_DISCIPLINES.map((d) => d.id));
 const ALL_MODULE_IDS = new Set(
@@ -339,8 +344,17 @@ function validateAndNormalizeQuestion(input, { existing = null, id = null } = {}
     throw new ApiError(400, 'Campo "phase" inválido. Use "aprendendo" ou "praticando".');
   }
 
-  if (typeof candidate.questionRef !== 'string' || !QUESTION_REF_RE.test(candidate.questionRef)) {
-    throw new ApiError(400, 'Campo "questionRef" inválido. Use o formato AAAA/Qn (ex: 2006/Q9).');
+  const qRefMatch = typeof candidate.questionRef === 'string' ? QUESTION_REF_RE.exec(candidate.questionRef) : null;
+  if (!qRefMatch) {
+    throw new ApiError(400, 'Campo "questionRef" inválido. Use o formato AAAA/Qn com n entre 1 e 15 (ex: 2024/Q9).');
+  }
+  const qYear = Number(qRefMatch[1]);
+  const qNum = Number(qRefMatch[2]);
+  if (qYear < 1990 || qYear > 2100 || qNum < 1 || qNum > 15) {
+    throw new ApiError(
+      400,
+      'Campo "questionRef" fora dos limites da ANPEC. Use ano entre 1990 e 2100 e questão entre Q1 e Q15 (ex: 2024/Q9).',
+    );
   }
 
   const normalizedDifficulty =
@@ -409,6 +423,33 @@ function validateAndNormalizeBlock(input, { existing = null, id = null } = {}) {
     throw new ApiError(400, 'O bloco deve ser um objeto JSON.');
   }
 
+  if (input.isReviewBlock !== undefined && typeof input.isReviewBlock !== 'boolean') {
+    throw new ApiError(400, 'Campo "isReviewBlock" deve ser booleano (true ou false).');
+  }
+  if (input.userAdjusted !== undefined && typeof input.userAdjusted !== 'boolean') {
+    throw new ApiError(400, 'Campo "userAdjusted" deve ser booleano (true ou false).');
+  }
+
+  const resolvedIsReviewBlock = existing
+    ? input.isReviewBlock !== undefined
+      ? input.isReviewBlock
+      : Boolean(existing.isReviewBlock)
+    : Boolean(input.isReviewBlock);
+
+  const timingOrContentEdited = Boolean(
+    existing &&
+      ['date', 'startSlot', 'endSlot', 'title', 'notes', 'entries'].some((k) => input[k] !== undefined),
+  );
+  const resolvedUserAdjusted = existing
+    ? input.userAdjusted !== undefined
+      ? input.userAdjusted
+      : resolvedIsReviewBlock && timingOrContentEdited
+        ? true
+        : Boolean(existing.userAdjusted)
+    : input.userAdjusted !== undefined
+      ? input.userAdjusted
+      : false;
+
   const candidate = existing
     ? {
         id: existing.id,
@@ -425,6 +466,7 @@ function validateAndNormalizeBlock(input, { existing = null, id = null } = {}) {
             ? { category: existing.category }
             : {}),
         entries: input.entries !== undefined ? input.entries : (existing.entries ?? []),
+        ...(resolvedIsReviewBlock ? { isReviewBlock: true, userAdjusted: resolvedUserAdjusted } : {}),
       }
     : {
         id,
@@ -437,6 +479,7 @@ function validateAndNormalizeBlock(input, { existing = null, id = null } = {}) {
         actualMinutes: input.actualMinutes !== undefined ? input.actualMinutes : 0,
         ...(input.category !== undefined ? { category: input.category } : {}),
         entries: input.entries !== undefined ? input.entries : [],
+        ...(resolvedIsReviewBlock ? { isReviewBlock: true, userAdjusted: resolvedUserAdjusted } : {}),
       };
 
   if (candidate.kind !== 'study' && candidate.kind !== 'personal') {
@@ -471,7 +514,34 @@ function validateAndNormalizeBlock(input, { existing = null, id = null } = {}) {
   }
 
   candidate.entries = validateBlockEntries(candidate.entries);
+  if (candidate.kind === 'personal' && candidate.entries.length > 0) {
+    throw new ApiError(400, 'Blocos do tipo "personal" não podem conter "entries" de estudo.');
+  }
   return candidate;
+}
+
+function findOverlappingBlocks(blocks, target) {
+  return (Array.isArray(blocks) ? blocks : [])
+    .filter(
+      (b) =>
+        b &&
+        b.id !== target.id &&
+        b.date === target.date &&
+        b.startSlot < target.endSlot &&
+        b.endSlot > target.startSlot,
+    )
+    .map((b) => ({
+      id: b.id,
+      title: b.title || '',
+      startSlot: b.startSlot,
+      endSlot: b.endSlot,
+      isReviewBlock: Boolean(b.isReviewBlock),
+    }));
+}
+
+function makeQuestionDuplicateKey(q) {
+  const normRef = String(q.questionRef || '').replace(/\/Q0+(\d+)$/, '/Q$1');
+  return `${q.date}|${q.disciplineId}|${q.moduleId}|${q.phase}|${normRef}`;
 }
 
 function generateUniqueId(prefix, existingIds) {
@@ -657,7 +727,12 @@ function recordProgressDeltaLocal(state, itemRef, delta) {
     const current = Math.max(0, Number(bucket[discId] || 0));
     if (current <= 0) continue;
     const take = Math.min(current, remainingToDeduct);
-    bucket[discId] = current - take;
+    const nextVal = current - take;
+    if (nextVal <= 0) {
+      delete bucket[discId];
+    } else {
+      bucket[discId] = nextVal;
+    }
     remainingToDeduct -= take;
   }
 }
@@ -787,9 +862,19 @@ export async function startLocalApi({
           const { result: created } = await store.mutateState((draft) => {
             if (!Array.isArray(draft.questionLogs)) draft.questionLogs = [];
             const existingIds = new Set(draft.questionLogs.map((q) => q.id));
+            const existingDupKeys = new Set(draft.questionLogs.map((q) => makeQuestionDuplicateKey(q)));
             const createdRecords = rawItems.map((item) => {
               const id = generateUniqueId('qlog', existingIds);
-              return validateAndNormalizeQuestion(item, { id });
+              const normalized = validateAndNormalizeQuestion(item, { id });
+              const dupKey = makeQuestionDuplicateKey(normalized);
+              if (existingDupKeys.has(dupKey)) {
+                throw new ApiError(
+                  409,
+                  `Questão duplicada: "${normalized.questionRef}" já registrada em ${normalized.date} para ${normalized.disciplineId}/${normalized.moduleId} (${normalized.phase}).`,
+                );
+              }
+              existingDupKeys.add(dupKey);
+              return normalized;
             });
             draft.questionLogs.push(...createdRecords);
             return { result: isArrayInput ? createdRecords : createdRecords[0] };
@@ -861,8 +946,9 @@ export async function startLocalApi({
             const existingIds = new Set(draft.blocks.map((b) => b.id));
             const id = generateUniqueId('blk', existingIds);
             const block = validateAndNormalizeBlock(body, { id });
+            const overlaps = findOverlappingBlocks(draft.blocks, block);
             draft.blocks.push(block);
-            return { result: block };
+            return { result: overlaps.length > 0 ? { ...block, overlaps } : block };
           });
           onMutated();
           reply(201, created);
@@ -880,7 +966,19 @@ export async function startLocalApi({
           if (!isPlainObject(body)) {
             throw new ApiError(400, 'Corpo de atualização deve ser um objeto JSON.');
           }
-          const allowed = ['kind', 'date', 'startSlot', 'endSlot', 'title', 'notes', 'actualMinutes', 'category', 'entries'];
+          const allowed = [
+            'kind',
+            'date',
+            'startSlot',
+            'endSlot',
+            'title',
+            'notes',
+            'actualMinutes',
+            'category',
+            'entries',
+            'isReviewBlock',
+            'userAdjusted',
+          ];
           if (!allowed.some((k) => body[k] !== undefined)) {
             throw new ApiError(400, 'Nenhum campo válido informado para atualização.');
           }
@@ -891,9 +989,10 @@ export async function startLocalApi({
               throw new ApiError(404, `Bloco "${targetId}" não encontrado.`);
             }
             const nextBlock = validateAndNormalizeBlock(body, { existing: list[idx] });
+            const overlaps = findOverlappingBlocks(list, nextBlock);
             list[idx] = nextBlock;
             draft.blocks = list;
-            return { result: nextBlock };
+            return { result: overlaps.length > 0 ? { ...nextBlock, overlaps } : nextBlock };
           });
           onMutated();
           reply(200, updated);
@@ -908,6 +1007,16 @@ export async function startLocalApi({
             }
             const [removed] = list.splice(idx, 1);
             draft.blocks = list;
+            if (removed?.isReviewBlock && removed.date) {
+              const weekIso = toISODate(getWeekStart(parseLocalDate(removed.date)));
+              if (!isPlainObject(draft.settings)) draft.settings = {};
+              if (!Array.isArray(draft.settings.dismissedReviewWeeks)) {
+                draft.settings.dismissedReviewWeeks = [];
+              }
+              if (!draft.settings.dismissedReviewWeeks.includes(weekIso)) {
+                draft.settings.dismissedReviewWeeks.push(weekIso);
+              }
+            }
             return { result: removed };
           });
           onMutated();
@@ -919,14 +1028,33 @@ export async function startLocalApi({
       }
 
       if (pathname.startsWith('/progress/')) {
-        if (req.method !== 'PATCH') {
-          reply(405, { ok: false, error: 'Método não permitido.' });
-          return;
-        }
         const key = pathname.slice('/progress/'.length);
         const itemRef = getItemRef(key);
         if (!key || !itemRef) {
           throw new ApiError(400, `Chave de progresso "${key}" não existe no currículo ANPEC.`);
+        }
+        if (req.method === 'DELETE') {
+          const { result: removed } = await store.mutateState((draft) => {
+            if (!isPlainObject(draft.progress) || !Object.prototype.hasOwnProperty.call(draft.progress, key)) {
+              throw new ApiError(404, `Progresso "${key}" não possui registro personalizado.`);
+            }
+            const existing = isPlainObject(draft.progress[key]) ? draft.progress[key] : {};
+            const prevDone = Math.max(0, Math.min(itemRef.item.totalCount, Number(existing.doneCount || 0)));
+            const prevIncluded =
+              existing.included !== undefined ? Boolean(existing.included) : Boolean(itemRef.item.defaultIncluded);
+            if (prevIncluded && prevDone > 0) {
+              recordProgressDeltaLocal(draft, itemRef, -prevDone);
+            }
+            delete draft.progress[key];
+            return { result: { ok: true, key } };
+          });
+          onMutated();
+          reply(200, removed);
+          return;
+        }
+        if (req.method !== 'PATCH') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
         }
         const body = await readJsonBody(req);
         if (!isPlainObject(body)) {
@@ -976,16 +1104,45 @@ export async function startLocalApi({
             recordProgressDeltaLocal(draft, itemRef, delta);
           }
 
-          if (nextDone >= itemRef.item.totalCount) {
-            const itemStage = getItemReviewStage(itemRef.item);
-            if (itemStage) {
-              ensureModuleStageFsrsOnProgress(draft, itemRef.mod.id, itemStage, {
-                todayIso: getLocalTodayIso(),
-              });
+          const itemStage = getItemReviewStage(itemRef.item);
+          const strategy = draft.settings?.strategy || 'extensivo';
+          const stageStats = itemStage
+            ? getModuleStageStats(draft, itemRef.mod, itemStage, strategy)
+            : null;
+          let reviewScheduled = null;
+          if (itemStage && stageStats?.isComplete) {
+            const init = ensureModuleStageFsrsOnProgress(draft, itemRef.mod.id, itemStage, {
+              todayIso: getLocalTodayIso(),
+            });
+            if (init?.srs?.dueDate) {
+              reviewScheduled = {
+                moduleId: itemRef.mod.id,
+                stage: init.stage,
+                created: Boolean(init.created),
+                dueDate: init.srs.dueDate,
+              };
             }
           }
 
-          return { result: { key, progress: next } };
+          return {
+            result: {
+              key,
+              progress: next,
+              ...(stageStats
+                ? {
+                    stageProgress: {
+                      moduleId: itemRef.mod.id,
+                      stage: itemStage,
+                      done: stageStats.done,
+                      total: stageStats.total,
+                      pct: stageStats.pct,
+                      isComplete: stageStats.isComplete,
+                    },
+                  }
+                : {}),
+              reviewScheduled,
+            },
+          };
         });
         onMutated();
         reply(200, updatedProgress);
@@ -998,10 +1155,33 @@ export async function startLocalApi({
           return;
         }
         const parsedUrl = new URL(req.url || '/reviews', 'http://127.0.0.1');
-        const discParam = parsedUrl.searchParams.get('disciplineId') || 'all';
-        const disciplineId = VALID_DISCIPLINE_IDS.has(discParam) ? discParam : 'all';
-        const stageParam = parsedUrl.searchParams.get('stage') || 'all';
-        const stage = stageParam === 'all' ? 'all' : normalizeReviewStage(stageParam) || 'all';
+        const rawDiscParam = parsedUrl.searchParams.get('disciplineId');
+        let disciplineId = 'all';
+        if (rawDiscParam !== null && rawDiscParam !== '') {
+          if (rawDiscParam === 'all') {
+            disciplineId = 'all';
+          } else if (VALID_DISCIPLINE_IDS.has(rawDiscParam)) {
+            disciplineId = rawDiscParam;
+          } else {
+            throw new ApiError(400, 'Parâmetro "disciplineId" inválido. Use: all, mat, est, micro ou macro.');
+          }
+        }
+        const rawStageParam = parsedUrl.searchParams.get('stage');
+        let stage = 'all';
+        if (rawStageParam !== null && rawStageParam !== '') {
+          if (rawStageParam === 'all') {
+            stage = 'all';
+          } else {
+            const norm = normalizeReviewStage(rawStageParam);
+            if (!norm) {
+              throw new ApiError(
+                400,
+                'Parâmetro "stage" inválido. Use: all, aprendendo, praticando_l1 (l1) ou praticando_l2 (l2).',
+              );
+            }
+            stage = norm;
+          }
+        }
         const state = store.readState();
         const queue = computeFsrsQueue(state, { stage, disciplineId });
         const serializeModule = (e) => ({
@@ -1024,6 +1204,7 @@ export async function startLocalApi({
           retention: queue.retention,
           pauseAprendendo: queue.pauseAprendendo,
           pausedAprendendoCount: queue.pausedAprendendoCount,
+          disciplineId,
           stage: queue.activeStage,
           dueCount: queue.dueCount,
           totalScheduled: queue.totalScheduled,
@@ -1112,6 +1293,15 @@ export async function startLocalApi({
       }
 
       if (pathname === '/settings') {
+        if (req.method === 'GET') {
+          const state = store.readState();
+          const current = isPlainObject(state.settings) ? state.settings : {};
+          reply(200, {
+            ...current,
+            reviewSchedule: getReviewScheduleSettings(state),
+          });
+          return;
+        }
         if (req.method !== 'PATCH') {
           reply(405, { ok: false, error: 'Método não permitido.' });
           return;
