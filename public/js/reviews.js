@@ -2,6 +2,7 @@ import { priorityStars } from './anpec-catalog.js';
 import { formatIntervalLabel, parseIsoDateLocal } from './fsrs.js';
 import { enhanceAllPopups } from './macos-popup.js';
 import {
+  ANPEC_DISCIPLINES,
   MONTH_SHORT,
   computeFsrsQueue,
   escapeHtml,
@@ -20,11 +21,12 @@ const WEEKDAY_NAMES_FULL = [
 
 const WEEKDAY_SHORT_JS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
-const PHASE_HINTS = {
-  all: 'Revisões agendadas pelo algoritmo FSRS-5 ordenadas por urgência de esquecimento.',
-  aprendendo: 'Revisões de aulas e tópicos teóricos com maior risco de esquecimento.',
-  praticando: 'Revisões de Listas 1 e 2 combinadas com questões difíceis para prática ativa.',
-};
+const DIFFICULTY_RATINGS = [
+  { rating: 1, label: 'Muito difícil', cls: 'is-again' },
+  { rating: 2, label: 'Difícil', cls: 'is-hard' },
+  { rating: 3, label: 'Médio', cls: 'is-good' },
+  { rating: 4, label: 'Fácil', cls: 'is-easy' },
+];
 
 function formatShortDatePt(iso) {
   const dt = parseIsoDateLocal(iso);
@@ -33,10 +35,16 @@ function formatShortDatePt(iso) {
   return `${wd}, ${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}`;
 }
 
+function formatDayMonthPt(iso) {
+  const dt = parseIsoDateLocal(iso);
+  if (!dt) return iso || '—';
+  return `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}`;
+}
+
 function getDueBadgeMarkup(entry) {
   if (entry.daysUntilDue < 0) {
     const late = Math.abs(entry.daysUntilDue);
-    return `<span class="fsrs-due-badge is-overdue">${late === 1 ? '1 dia atrasada' : `${late} dias atrasada`}</span>`;
+    return `<span class="fsrs-due-badge is-overdue">${late === 1 ? '1 dia atrasado' : `${late} dias atrasado`}</span>`;
   }
   if (entry.daysUntilDue === 0) {
     return '<span class="fsrs-due-badge is-today">Para hoje</span>';
@@ -53,9 +61,23 @@ function getRetentionTone(pct) {
   return 'is-high';
 }
 
+function renderRatingButtonsHtml(previews) {
+  return DIFFICULTY_RATINGS.map(({ rating, label, cls }) => {
+    const preview = previews[rating];
+    const nextDateLabel = formatDayMonthPt(preview.dueDate);
+    return `
+      <button type="button" class="fsrs-rate-btn ${cls}" data-fsrs-rate="${rating}">
+        <span class="fsrs-rate-name">${label}</span>
+        <span class="fsrs-rate-interval tabular">${escapeHtml(preview.label)} · ${escapeHtml(nextDateLabel)}</span>
+      </button>
+    `;
+  }).join('');
+}
+
 export function createReviewsController(deps) {
-  let phaseTab = 'all'; // 'all' | 'aprendendo' | 'praticando'
-  let currentPage = 1;
+  let activeDisciplineId = 'all'; // 'all' | 'mat' | 'est' | 'micro' | 'macro'
+  let unscheduledPage = 1;
+  let expandedUpcomingModuleId = null;
 
   function render() {
     const container = document.getElementById('reviews-content');
@@ -66,161 +88,212 @@ export function createReviewsController(deps) {
 
     const state = deps.getState();
     const sched = getReviewScheduleSettings(state);
-
-    const queueAll = computeFsrsQueue(state, { phase: 'all' });
-    const queueAp = computeFsrsQueue(state, { phase: 'aprendendo' });
-    const queuePr = computeFsrsQueue(state, { phase: 'praticando' });
-    const queue = phaseTab === 'aprendendo' ? queueAp : phaseTab === 'praticando' ? queuePr : queueAll;
+    const queue = computeFsrsQueue(state, { disciplineId: activeDisciplineId });
 
     const dueNow = queue.dueNow;
-    const totalPages = Math.max(1, Math.ceil(dueNow.length / PAGE_SIZE));
-    currentPage = Math.max(1, Math.min(currentPage, totalPages));
-    const startIdx = (currentPage - 1) * PAGE_SIZE;
-    const endIdx = Math.min(startIdx + PAGE_SIZE, dueNow.length);
-    const pageDue = dueNow.slice(startIdx, endIdx);
-
     const dueCardsHtml =
-      pageDue.length === 0
+      dueNow.length === 0
         ? `<div class="empty-state">${
             queue.totalScheduled === 0
-              ? 'Nenhum tópico ou lista entrou no ciclo FSRS ainda. Conclua aulas/listas em <strong>Conteúdo</strong> ou marque itens como <strong>Rever</strong> para que o algoritmo calcule automaticamente as datas ideais.'
-              : 'Todas as revisões de hoje estão em dia. Confira abaixo as próximas datas agendadas no calendário.'
+              ? 'Nenhum módulo está agendado ainda. Escolha a dificuldade geral de um módulo na lista abaixo ou conclua um módulo em <strong>Conteúdo</strong> para calcular a primeira data.'
+              : 'Todas as revisões de módulos de hoje estão em dia. Confira as próximas datas abaixo ou no calendário semanal.'
           }</div>`
-        : pageDue
+        : dueNow
             .map((entry) => {
-              const phaseLabel = entry.item.phase === 'aprendendo' ? 'Aprendendo' : 'Praticando';
               const tone = getRetentionTone(entry.retrievabilityPct);
               const stabLabel = formatIntervalLabel(Math.max(1, Math.round(entry.srs.stability || 1)));
               const reps = Number(entry.srs.reps || 0);
-              const qChipsHtml =
-                entry.relatedQuestions.length > 0
-                  ? `
-                    <div class="fsrs-active-recall">
-                      <span class="fsrs-recall-label">Prática ativa recomendada:</span>
-                      <div class="fsrs-recall-chips">
-                        ${entry.relatedQuestions
-                          .map(
-                            (q) =>
-                              `<span class="fsrs-recall-chip is-${q.difficulty}">${escapeHtml(q.questionRef)} · ${q.difficulty === 'dificil' ? 'Difícil' : 'Média'}</span>`,
-                          )
-                          .join('')}
-                      </div>
-                    </div>
-                  `
+              const lastRevLabel = entry.srs.lastReview ? formatDayMonthPt(entry.srs.lastReview) : 'Início';
+              const hardHint =
+                entry.hardCount > 0
+                  ? `<span class="fsrs-hard-hint">${entry.hardCount} ${entry.hardCount === 1 ? 'questão difícil' : 'questões difíceis'}</span>`
                   : '';
 
               return `
-                <article class="fsrs-review-card" data-review-item-id="${escapeHtml(entry.item.id)}">
+                <article class="fsrs-review-card" data-review-module-id="${escapeHtml(entry.moduleId)}">
                   <div class="fsrs-card-top">
                     <div class="fsrs-card-identity">
                       <div class="fsrs-card-breadcrumb">
                         <span class="disc-swatch" style="background:${entry.color}"></span>
                         <span class="fsrs-disc-name">${escapeHtml(entry.disc.name)}</span>
-                        <span class="fsrs-sep">·</span>
-                        <span class="fsrs-mod-name">${escapeHtml(entry.mod.name)}</span>
-                        <span class="question-phase-tag is-${entry.item.phase}">${phaseLabel}</span>
                         <span class="prio-stars" title="Prioridade ANPEC">${priorityStars(entry.priority)}</span>
+                        <span class="stat-pill tabular">${entry.completion.pct}% em Conteúdo</span>
+                        ${hardHint}
                       </div>
-                      <h3 class="fsrs-item-title">${escapeHtml(entry.item.title)}</h3>
-                      ${entry.progress.note ? `<div class="fsrs-item-note">Obs.: ${escapeHtml(entry.progress.note)}</div>` : ''}
+                      <h3 class="fsrs-item-title">${escapeHtml(entry.mod.name)}</h3>
                     </div>
                     <div class="fsrs-card-status">
                       ${getDueBadgeMarkup(entry)}
                       <button type="button" class="mini-link-btn" data-goto-disc="${escapeHtml(entry.disc.id)}" data-goto-mod="${escapeHtml(entry.mod.id)}">Abrir conteúdo</button>
+                      ${
+                        entry.hasStoredSrs
+                          ? `<button type="button" class="icon-btn fsrs-remove-btn" data-remove-module-review="${escapeHtml(entry.moduleId)}" title="Remover módulo do ciclo de revisões" aria-label="Remover ${escapeHtml(entry.mod.name)} do ciclo">×</button>`
+                          : ''
+                      }
                     </div>
                   </div>
 
                   <div class="fsrs-metrics-strip tabular">
                     <div class="fsrs-retention-wrap">
-                      <span class="fsrs-metric-label">Retenção estimada hoje</span>
+                      <span class="fsrs-metric-label">Retenção estimada</span>
                       <div class="fsrs-retention-bar">
                         <div class="fsrs-retention-fill ${tone}" style="width:${entry.retrievabilityPct}%"></div>
                       </div>
                       <strong class="fsrs-retention-val ${tone}">${entry.retrievabilityPct}%</strong>
                     </div>
+                    <span class="tabular-muted">Última: ${escapeHtml(lastRevLabel)}</span>
                     <span class="tabular-muted">Estabilidade: ${escapeHtml(stabLabel)}</span>
                     <span class="tabular-muted">${reps} ${reps === 1 ? 'revisão' : 'revisões'}</span>
                   </div>
 
-                  ${qChipsHtml}
-
-                  <div class="fsrs-rating-bar" role="group" aria-label="Avaliar lembrança">
-                    <button type="button" class="fsrs-rate-btn is-again" data-fsrs-rate="1">
-                      <span class="fsrs-rate-name">Esqueci</span>
-                      <span class="fsrs-rate-interval tabular">${escapeHtml(entry.previews[1].label)}</span>
-                    </button>
-                    <button type="button" class="fsrs-rate-btn is-hard" data-fsrs-rate="2">
-                      <span class="fsrs-rate-name">Difícil</span>
-                      <span class="fsrs-rate-interval tabular">${escapeHtml(entry.previews[2].label)}</span>
-                    </button>
-                    <button type="button" class="fsrs-rate-btn is-good" data-fsrs-rate="3">
-                      <span class="fsrs-rate-name">Bom</span>
-                      <span class="fsrs-rate-interval tabular">${escapeHtml(entry.previews[3].label)}</span>
-                    </button>
-                    <button type="button" class="fsrs-rate-btn is-easy" data-fsrs-rate="4">
-                      <span class="fsrs-rate-name">Fácil</span>
-                      <span class="fsrs-rate-interval tabular">${escapeHtml(entry.previews[4].label)}</span>
-                    </button>
+                  <div class="fsrs-rating-prompt">Dificuldade geral do módulo nesta revisão:</div>
+                  <div class="fsrs-rating-bar" role="group" aria-label="Informar dificuldade geral do módulo">
+                    ${renderRatingButtonsHtml(entry.previews)}
                   </div>
                 </article>
               `;
             })
             .join('');
 
-    const paginationHtml =
-      dueNow.length > PAGE_SIZE
-        ? `
-          <nav class="questions-pagination" aria-label="Paginação de revisões">
-            <span class="pagination-summary tabular-muted">Mostrando ${startIdx + 1}–${endIdx} de ${dueNow.length}</span>
-            <div class="pagination-controls">
-              <button type="button" class="ghost-btn pagination-nav-btn" data-rev-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>Anterior</button>
-              <span class="tabular-muted">${currentPage}/${totalPages}</span>
-              <button type="button" class="ghost-btn pagination-nav-btn" data-rev-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>Próxima</button>
-            </div>
-          </nav>
-        `
-        : '';
-
-    // Group upcoming 7 days by date
-    const upcomingByDate = new Map();
-    for (const entry of queue.upcoming7) {
-      if (!upcomingByDate.has(entry.dueDate)) upcomingByDate.set(entry.dueDate, []);
-      upcomingByDate.get(entry.dueDate).push(entry);
+    // Group ALL future scheduled reviews by date (upcoming 7 days + later)
+    const futureByDate = new Map();
+    for (const entry of queue.scheduledFuture) {
+      if (!futureByDate.has(entry.dueDate)) futureByDate.set(entry.dueDate, []);
+      futureByDate.get(entry.dueDate).push(entry);
     }
 
-    const upcomingHtml =
-      upcomingByDate.size === 0
-        ? '<div class="empty-state">Nenhuma revisão programada para os próximos 7 dias.</div>'
-        : Array.from(upcomingByDate.entries())
+    const futureHtml =
+      futureByDate.size === 0
+        ? '<div class="empty-state">Nenhuma revisão futura agendada ainda.</div>'
+        : Array.from(futureByDate.entries())
             .map(([iso, list]) => {
+              const firstDays = list[0]?.daysUntilDue ?? 0;
+              const horizonLabel =
+                firstDays === 1 ? 'Amanhã' : firstDays <= 7 ? `Em ${firstDays} dias` : `Em ${firstDays} dias`;
               const rows = list
-                .map(
-                  (entry) => `
-                    <div class="fsrs-upcoming-row" data-review-item-id="${escapeHtml(entry.item.id)}">
-                      <div class="fsrs-upcoming-left">
-                        <span class="disc-swatch" style="background:${entry.color}"></span>
-                        <span class="fsrs-upcoming-title">${escapeHtml(entry.item.title)}</span>
-                        <span class="tabular-muted">${escapeHtml(entry.disc.shortName)} · ${escapeHtml(entry.mod.name)}</span>
+                .map((entry) => {
+                  const isExpanded = expandedUpcomingModuleId === entry.moduleId;
+                  return `
+                    <div class="fsrs-upcoming-item" data-review-module-id="${escapeHtml(entry.moduleId)}">
+                      <div class="fsrs-upcoming-row">
+                        <div class="fsrs-upcoming-left">
+                          <span class="disc-swatch" style="background:${entry.color}"></span>
+                          <span class="fsrs-upcoming-title">${escapeHtml(entry.mod.name)}</span>
+                          <span class="tabular-muted">${escapeHtml(entry.disc.name)} · ${entry.completion.pct}%</span>
+                        </div>
+                        <div class="fsrs-upcoming-right">
+                          <span class="tabular-muted">Retenção: ${entry.retrievabilityPct}%</span>
+                          <button type="button" class="ghost-btn fsrs-early-btn" data-toggle-early-rate="${escapeHtml(entry.moduleId)}">
+                            ${isExpanded ? 'Fechar' : 'Revisar agora'}
+                          </button>
+                          ${
+                            entry.hasStoredSrs
+                              ? `<button type="button" class="icon-btn fsrs-remove-btn" data-remove-module-review="${escapeHtml(entry.moduleId)}" title="Remover do ciclo" aria-label="Remover ${escapeHtml(entry.mod.name)} do ciclo">×</button>`
+                              : ''
+                          }
+                        </div>
                       </div>
-                      <div class="fsrs-upcoming-right">
-                        <span class="tabular-muted">Retenção: ${entry.retrievabilityPct}%</span>
-                        <button type="button" class="ghost-btn fsrs-early-btn" data-fsrs-rate="3" title="Antecipar revisão como Bom">Revisar agora</button>
-                      </div>
+                      ${
+                        isExpanded
+                          ? `
+                            <div class="fsrs-inline-rate-panel">
+                              <div class="fsrs-rating-prompt">Informe a dificuldade geral para recalcular a próxima data:</div>
+                              <div class="fsrs-rating-bar" role="group" aria-label="Informar dificuldade geral do módulo">
+                                ${renderRatingButtonsHtml(entry.previews)}
+                              </div>
+                            </div>
+                          `
+                          : ''
+                      }
                     </div>
-                  `,
-                )
+                  `;
+                })
                 .join('');
               return `
                 <div class="fsrs-day-group">
                   <div class="fsrs-day-group-head">
-                    <span class="fsrs-day-group-date">${escapeHtml(formatShortDatePt(iso))}</span>
-                    <span class="stat-pill tabular">${list.length} ${list.length === 1 ? 'revisão' : 'revisões'}</span>
+                    <div class="fsrs-day-group-left">
+                      <span class="fsrs-day-group-date">${escapeHtml(formatShortDatePt(iso))}</span>
+                      <span class="tabular-muted">(${horizonLabel})</span>
+                    </div>
+                    <span class="stat-pill tabular">${list.length} ${list.length === 1 ? 'módulo' : 'módulos'}</span>
                   </div>
                   <div class="fsrs-upcoming-list">${rows}</div>
                 </div>
               `;
             })
             .join('');
+
+    // Unscheduled modules (quick 1-click general difficulty to enter FSRS schedule)
+    const unscheduled = queue.unscheduled;
+    const totalUnschedPages = Math.max(1, Math.ceil(unscheduled.length / PAGE_SIZE));
+    unscheduledPage = Math.max(1, Math.min(unscheduledPage, totalUnschedPages));
+    const uStart = (unscheduledPage - 1) * PAGE_SIZE;
+    const uEnd = Math.min(uStart + PAGE_SIZE, unscheduled.length);
+    const pageUnscheduled = unscheduled.slice(uStart, uEnd);
+
+    const unscheduledHtml =
+      pageUnscheduled.length === 0
+        ? '<div class="empty-state">Todos os módulos deste filtro já estão agendados no ciclo FSRS.</div>'
+        : `<div class="fsrs-upcoming-list">
+            ${pageUnscheduled
+              .map((entry) => {
+                const btns = DIFFICULTY_RATINGS.map(({ rating, label, cls }) => {
+                  const preview = entry.previews[rating];
+                  const dtLabel = formatDayMonthPt(preview.dueDate);
+                  return `
+                    <button
+                      type="button"
+                      class="fsrs-quick-diff-btn ${cls}"
+                      data-fsrs-rate="${rating}"
+                      title="${label} → próxima revisão em ${preview.label} (${dtLabel})"
+                    >
+                      <span>${label}</span>
+                      <span class="fsrs-quick-date tabular">${escapeHtml(dtLabel)}</span>
+                    </button>
+                  `;
+                }).join('');
+
+                return `
+                  <div class="fsrs-unsched-row" data-review-module-id="${escapeHtml(entry.moduleId)}">
+                    <div class="fsrs-unsched-info">
+                      <div class="fsrs-upcoming-left">
+                        <span class="disc-swatch" style="background:${entry.color}"></span>
+                        <span class="fsrs-upcoming-title">${escapeHtml(entry.mod.name)}</span>
+                      </div>
+                      <div class="fsrs-unsched-meta tabular-muted">
+                        <span>${escapeHtml(entry.disc.name)}</span>
+                        <span>·</span>
+                        <span>${entry.completion.pct}% concluído</span>
+                        ${
+                          entry.hardCount > 0
+                            ? `<span>·</span><span class="fsrs-hard-text">${entry.hardCount} ${entry.hardCount === 1 ? 'difícil' : 'difíceis'}</span>`
+                            : ''
+                        }
+                      </div>
+                    </div>
+                    <div class="fsrs-quick-diff-group" role="group" aria-label="Dificuldade geral de ${escapeHtml(entry.mod.name)}">
+                      ${btns}
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>`;
+
+    const unschedPaginationHtml =
+      unscheduled.length > PAGE_SIZE
+        ? `
+          <nav class="questions-pagination" aria-label="Paginação de módulos disponíveis">
+            <span class="pagination-summary tabular-muted">Mostrando ${uStart + 1}–${uEnd} de ${unscheduled.length} módulos</span>
+            <div class="pagination-controls">
+              <button type="button" class="ghost-btn pagination-nav-btn" data-unsched-page="${unscheduledPage - 1}" ${unscheduledPage <= 1 ? 'disabled' : ''}>Anterior</button>
+              <span class="tabular-muted">${unscheduledPage}/${totalUnschedPages}</span>
+              <button type="button" class="ghost-btn pagination-nav-btn" data-unsched-page="${unscheduledPage + 1}" ${unscheduledPage >= totalUnschedPages ? 'disabled' : ''}>Próxima</button>
+            </div>
+          </nav>
+        `
+        : '';
 
     const weekdayOptionsHtml = [
       `<option value="auto" ${sched.weekdayIndex === 'auto' ? 'selected' : ''}>Automático (dia com mais revisões)</option>`,
@@ -229,47 +302,53 @@ export function createReviewsController(deps) {
       ),
     ].join('');
 
+    const disciplineTabsHtml = [
+      `<button type="button" role="tab" aria-selected="${activeDisciplineId === 'all'}" class="phase-scope-btn ${activeDisciplineId === 'all' ? 'is-active' : ''}" data-rev-disc="all">
+        <span>Todas</span>
+        <span class="phase-count-badge tabular">${queue.dueByDiscipline.all}</span>
+      </button>`,
+      ...ANPEC_DISCIPLINES.map((disc) => {
+        const isActive = activeDisciplineId === disc.id;
+        const count = queue.dueByDiscipline[disc.id] || 0;
+        return `
+          <button type="button" role="tab" aria-selected="${isActive}" class="phase-scope-btn ${isActive ? 'is-active' : ''}" data-rev-disc="${disc.id}">
+            <span>${escapeHtml(disc.name)}</span>
+            <span class="phase-count-badge tabular">${count}</span>
+          </button>
+        `;
+      }),
+    ].join('');
+
     container.innerHTML = `
-      <!-- Phase Scope Switcher -->
+      <!-- Discipline Scope Switcher -->
       <div class="phase-scope-bar">
-        <div class="phase-scope-segmented" role="tablist" aria-label="Filtrar revisões por fase">
-          <button type="button" role="tab" aria-selected="${phaseTab === 'all'}" class="phase-scope-btn ${phaseTab === 'all' ? 'is-active' : ''}" data-rev-phase="all">
-            <span>Geral</span>
-            <span class="phase-count-badge tabular">${queueAll.dueCount}</span>
-          </button>
-          <button type="button" role="tab" aria-selected="${phaseTab === 'aprendendo'}" class="phase-scope-btn ${phaseTab === 'aprendendo' ? 'is-active' : ''}" data-rev-phase="aprendendo">
-            <span>Aprendendo</span>
-            <span class="phase-count-badge tabular">${queueAp.dueCount}</span>
-          </button>
-          <button type="button" role="tab" aria-selected="${phaseTab === 'praticando'}" class="phase-scope-btn ${phaseTab === 'praticando' ? 'is-active' : ''}" data-rev-phase="praticando">
-            <span>Praticando</span>
-            <span class="phase-count-badge tabular">${queuePr.dueCount}</span>
-          </button>
+        <div class="phase-scope-segmented" role="tablist" aria-label="Filtrar revisões por disciplina">
+          ${disciplineTabsHtml}
         </div>
-        <span class="phase-scope-hint">${escapeHtml(PHASE_HINTS[phaseTab] || PHASE_HINTS.all)}</span>
+        <span class="phase-scope-hint">Revisão por módulo completo — informe a dificuldade geral e o FSRS agenda a próxima data.</span>
       </div>
 
       <!-- KPIs -->
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Atrasadas</div>
+          <div class="kpi-label">Atrasados</div>
           <div class="kpi-value ${queue.overdue.length > 0 ? 'is-diff-dificil' : ''}">${queue.overdue.length}</div>
-          <div class="kpi-sub">Prioridade máxima de revisão</div>
+          <div class="kpi-sub">Módulos com data vencida</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Para hoje</div>
           <div class="kpi-value ${queue.today.length > 0 ? 'is-accent-text' : ''}">${queue.today.length}</div>
-          <div class="kpi-sub">Vencem na data ideal hoje</div>
+          <div class="kpi-sub">Agendados na data ideal hoje</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Próximos 7 dias</div>
           <div class="kpi-value">${queue.upcoming7.length}</div>
-          <div class="kpi-sub">Marcadas no calendário semanal</div>
+          <div class="kpi-sub">Marcados no calendário semanal</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">No ciclo FSRS</div>
-          <div class="kpi-value">${queue.totalScheduled}</div>
-          <div class="kpi-sub">${queue.totalScheduled > 0 ? `Retenção média estimada: ${queue.avgRetentionPct}%` : 'Conclua itens para iniciar'}</div>
+          <div class="kpi-label">Módulos no ciclo</div>
+          <div class="kpi-value">${queue.scheduledByDiscipline.all}<span class="kpi-denom">/${queue.totalModules}</span></div>
+          <div class="kpi-sub">${queue.totalScheduled > 0 ? `Retenção média estimada: ${queue.avgRetentionPct}%` : 'Agende módulos abaixo'}</div>
         </div>
       </div>
 
@@ -278,7 +357,7 @@ export function createReviewsController(deps) {
         <div class="fsrs-schedule-head">
           <div>
             <h2>Reserva semanal de revisão na grade (meio dia útil)</h2>
-            <p class="chart-sub">Reserva automaticamente 4h em um dia útil da semana para revisões FSRS. Você pode arrastar ou editar o bloco livremente na grade.</p>
+            <p class="chart-sub">Reserva automaticamente 4h em um dia útil da semana para revisar os módulos agendados. Você pode arrastar ou editar o bloco livremente na grade.</p>
           </div>
           <div class="fsrs-schedule-actions">
             <button type="button" id="fsrs-sync-grid-btn" class="ghost-btn">Atualizar bloco na grade</button>
@@ -308,9 +387,9 @@ export function createReviewsController(deps) {
           <label class="field-label">
             <span>Retenção alvo (FSRS)</span>
             <select id="fsrs-retention-select" class="select-input">
-              <option value="0.85" ${sched.retention === 0.85 ? 'selected' : ''}>85% (carga leve)</option>
+              <option value="0.85" ${sched.retention === 0.85 ? 'selected' : ''}>85% (intervalos mais longos)</option>
               <option value="0.9" ${sched.retention === 0.9 ? 'selected' : ''}>90% (recomendado)</option>
-              <option value="0.95" ${sched.retention === 0.95 ? 'selected' : ''}>95% (alta intensidade)</option>
+              <option value="0.95" ${sched.retention === 0.95 ? 'selected' : ''}>95% (revisões mais frequentes)</option>
             </select>
           </label>
         </div>
@@ -321,22 +400,33 @@ export function createReviewsController(deps) {
         <div class="fsrs-section-head">
           <div>
             <h2>Revisar agora (${dueNow.length})</h2>
-            <p class="chart-sub">Tente lembrar os conceitos e resolva as questões sugeridas antes de escolher sua nota.</p>
+            <p class="chart-sub">Após revisar o módulo, informe a dificuldade geral para o FSRS agendar a próxima data.</p>
           </div>
         </div>
         <div id="fsrs-due-list" class="fsrs-due-list">${dueCardsHtml}</div>
-        ${paginationHtml}
       </section>
 
-      <!-- Upcoming 7 Days -->
+      <!-- Full Upcoming Schedule -->
       <section class="analytics-panel">
         <div class="fsrs-section-head">
           <div>
-            <h2>Próximos 7 dias (${queue.upcoming7.length})</h2>
-            <p class="chart-sub">Estas datas também ficam sinalizadas no cabeçalho dos dias na Grade semanal.</p>
+            <h2>Agenda de revisões (${queue.scheduledFuture.length})</h2>
+            <p class="chart-sub">Datas futuras calculadas pelo FSRS. Os dias com revisão também ficam marcados no cabeçalho da Grade semanal.</p>
           </div>
         </div>
-        <div class="fsrs-upcoming-groups">${upcomingHtml}</div>
+        <div class="fsrs-upcoming-groups">${futureHtml}</div>
+      </section>
+
+      <!-- Unscheduled Modules -->
+      <section class="analytics-panel">
+        <div class="fsrs-section-head">
+          <div>
+            <h2>Agendar módulos (${unscheduled.length} disponíveis)</h2>
+            <p class="chart-sub">Clique na dificuldade geral de qualquer módulo já estudado para calcular a próxima data de revisão. Módulos concluídos 100% em Conteúdo entram automaticamente.</p>
+          </div>
+        </div>
+        ${unscheduledHtml}
+        ${unschedPaginationHtml}
       </section>
     `;
 
@@ -345,32 +435,51 @@ export function createReviewsController(deps) {
       scrollParent.scrollTop = prevScrollTop;
     }
 
-    container.querySelectorAll('[data-rev-phase]').forEach((btn) => {
+    container.querySelectorAll('[data-rev-disc]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const next = btn.dataset.revPhase;
-        if (next === phaseTab) return;
-        phaseTab = next;
-        currentPage = 1;
+        const next = btn.dataset.revDisc;
+        if (next === activeDisciplineId) return;
+        activeDisciplineId = next;
+        unscheduledPage = 1;
+        expandedUpcomingModuleId = null;
         render();
       });
     });
 
-    container.querySelectorAll('[data-rev-page]').forEach((btn) => {
+    container.querySelectorAll('[data-unsched-page]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const p = Number(btn.dataset.revPage);
-        if (!Number.isFinite(p) || p < 1 || p > totalPages || p === currentPage) return;
-        currentPage = p;
+        const p = Number(btn.dataset.unschedPage);
+        if (!Number.isFinite(p) || p < 1 || p > totalUnschedPages || p === unscheduledPage) return;
+        unscheduledPage = p;
+        render();
+      });
+    });
+
+    container.querySelectorAll('[data-toggle-early-rate]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const modId = btn.dataset.toggleEarlyRate;
+        expandedUpcomingModuleId = expandedUpcomingModuleId === modId ? null : modId;
         render();
       });
     });
 
     container.querySelectorAll('[data-fsrs-rate]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const card = btn.closest('[data-review-item-id]');
-        if (!card) return;
-        const itemId = card.dataset.reviewItemId;
+        const host = btn.closest('[data-review-module-id]');
+        if (!host) return;
+        const moduleId = host.dataset.reviewModuleId;
         const rating = Number(btn.dataset.fsrsRate);
-        deps.onRateReview(itemId, rating);
+        expandedUpcomingModuleId = null;
+        deps.onRateModuleReview(moduleId, rating);
+      });
+    });
+
+    container.querySelectorAll('[data-remove-module-review]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const moduleId = btn.dataset.removeModuleReview;
+        if (!moduleId) return;
+        expandedUpcomingModuleId = null;
+        deps.onRemoveModuleReview(moduleId);
       });
     });
 

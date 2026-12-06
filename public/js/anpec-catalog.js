@@ -672,12 +672,14 @@ export const ANPEC_DISCIPLINES = [
 
 const DISCIPLINE_MAP = new Map();
 const MODULE_MAP = new Map();
+const MODULE_BY_ID_MAP = new Map();
 const ITEM_MAP = new Map();
 
 for (const disc of ANPEC_DISCIPLINES) {
   DISCIPLINE_MAP.set(disc.id, disc);
   for (const mod of disc.modules) {
     MODULE_MAP.set(`${disc.id}:${mod.id}`, mod);
+    MODULE_BY_ID_MAP.set(mod.id, { disc, mod });
     for (const item of [...mod.topics, ...mod.lists]) {
       ITEM_MAP.set(item.id, { disc, mod, item });
     }
@@ -690,6 +692,10 @@ export function getDisciplineById(disciplineId) {
 
 export function getModuleById(disciplineId, moduleId) {
   return MODULE_MAP.get(`${disciplineId}:${moduleId}`) || null;
+}
+
+export function getModuleRefById(moduleId) {
+  return MODULE_BY_ID_MAP.get(moduleId) || null;
 }
 
 export function getAllModuleItems(mod) {
@@ -751,6 +757,7 @@ export function createFreshAnpecState() {
       },
     },
     progress: {},
+    moduleReviews: {},
     history: {},
     blocks: [],
     questionLogs: [],

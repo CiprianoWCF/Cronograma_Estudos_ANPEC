@@ -9,6 +9,7 @@ import { createReviewsController } from './reviews.js';
 import { exportReportPdf, exportReportPng } from './report-export.js';
 import {
   ANPEC_DISCIPLINES,
+  MONTH_SHORT,
   addDays,
   computeAnpecMetrics,
   computeEvolutionSeries,
@@ -16,7 +17,7 @@ import {
   computeStudyTimeSlices,
   computeWeekSummary,
   createId,
-  ensureItemFsrsOnProgress,
+  ensureModuleFsrsOnProgress,
   escapeHtml,
   formatMinutes,
   formatWeekRange,
@@ -29,12 +30,13 @@ import {
   getWeekStart,
   parseLocalDate,
   recordProgressDelta,
-  reviewItemWithFsrs,
+  removeModuleFromFsrs,
+  reviewModuleWithFsrs,
   setItemProgressField,
   syncWeeklyReviewBlock,
   toISODate,
 } from './state.js';
-import { formatIntervalLabel } from './fsrs.js';
+import { formatIntervalLabel, parseIsoDateLocal } from './fsrs.js';
 import { createTimerController } from './timer.js';
 
 let appState = null;
@@ -122,15 +124,18 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
     setItemProgressField(appState, itemId, {
       needsReview: nextNeedsReview,
     });
-    if (nextNeedsReview) {
-      ensureItemFsrsOnProgress(appState, itemId, { dueImmediately: true });
-    }
   }
 
+  let autoScheduledToast = null;
   if (nextDone !== prevDone) {
     recordProgressDelta(appState, ref.item, nextDone - prevDone);
     if (nextDone >= ref.item.totalCount) {
-      ensureItemFsrsOnProgress(appState, itemId);
+      const modInit = ensureModuleFsrsOnProgress(appState, ref.mod.id);
+      if (modInit?.created && modInit.srs?.dueDate) {
+        const dt = parseIsoDateLocal(modInit.srs.dueDate);
+        const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : modInit.srs.dueDate;
+        autoScheduledToast = `Módulo ${ref.mod.name} concluído · revisão agendada para ${dateStr}.`;
+      }
     }
   }
 
@@ -138,6 +143,9 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
     scheduleSave(appState, true);
   } else {
     commitChange(true);
+  }
+  if (autoScheduledToast) {
+    showToast(autoScheduledToast);
   }
 }
 
@@ -195,12 +203,21 @@ const questionsCtrl = createQuestionsController({
 
 const reviewsCtrl = createReviewsController({
   getState: () => appState,
-  onRateReview: (itemId, rating) => {
-    const updated = reviewItemWithFsrs(appState, itemId, rating);
+  onRateModuleReview: (moduleId, rating) => {
+    const updated = reviewModuleWithFsrs(appState, moduleId, rating);
     if (!updated) return;
     syncWeeklyReviewBlock(appState, currentWeekStart);
     commitChange(true);
-    showToast(`Revisão registrada · próxima em ${formatIntervalLabel(updated.intervalDays)}.`);
+    const dt = parseIsoDateLocal(updated.dueDate);
+    const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : updated.dueDate;
+    showToast(`${updated.mod.name} · próxima revisão em ${formatIntervalLabel(updated.intervalDays)} (${dateStr}).`);
+  },
+  onRemoveModuleReview: (moduleId) => {
+    const removed = removeModuleFromFsrs(appState, moduleId);
+    if (!removed) return;
+    syncWeeklyReviewBlock(appState, currentWeekStart);
+    commitChange(true);
+    showToast('Módulo removido do ciclo de revisões.');
   },
   onUpdateReviewSchedule: (patch) => {
     const current = getReviewScheduleSettings(appState);
@@ -344,7 +361,7 @@ function renderAll() {
   renderSidebar();
 
   if (navReviewsBadge && appState) {
-    const dueCount = computeFsrsQueue(appState, { phase: 'all' }).dueCount;
+    const dueCount = computeFsrsQueue(appState, { disciplineId: 'all' }).dueCount;
     navReviewsBadge.textContent = String(dueCount);
     navReviewsBadge.hidden = dueCount <= 0;
   }

@@ -146,6 +146,9 @@ function validateStatePayload(data) {
   if (!isPlainObject(data.progress)) {
     return 'Campo "progress" deve ser um objeto.';
   }
+  if (data.moduleReviews !== undefined && !isPlainObject(data.moduleReviews)) {
+    return 'Campo "moduleReviews" deve ser um objeto.';
+  }
   if (!Array.isArray(data.blocks)) {
     return 'Campo "blocks" deve ser um array.';
   }

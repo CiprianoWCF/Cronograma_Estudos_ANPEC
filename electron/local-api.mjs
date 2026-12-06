@@ -8,14 +8,17 @@ import {
   getDisciplineById,
   getItemRef,
   getModuleById,
+  getModuleRefById,
 } from '../public/js/anpec-catalog.js';
 import {
-  FSRS_RATINGS,
-  applyFsrsReview,
-  createInitialFsrsCard,
   normalizeFsrsRating,
 } from '../public/js/fsrs.js';
-import { computeFsrsQueue, getReviewScheduleSettings } from '../public/js/state.js';
+import {
+  computeFsrsQueue,
+  ensureModuleFsrsOnProgress,
+  removeModuleFromFsrs,
+  reviewModuleWithFsrs,
+} from '../public/js/state.js';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -926,15 +929,8 @@ export async function startLocalApi({
             recordProgressDeltaLocal(draft, itemRef, delta);
           }
 
-          const { retention } = getReviewScheduleSettings(draft);
-          const todayIso = getLocalTodayIso();
-          if (body.needsReview === true) {
-            next.srs =
-              isPlainObject(next.srs) && next.srs.dueDate
-                ? { ...next.srs, dueDate: todayIso }
-                : createInitialFsrsCard({ todayIso, retention, initialRating: FSRS_RATINGS.HARD, dueImmediately: true });
-          } else if (nextDone >= itemRef.item.totalCount && !isPlainObject(next.srs)) {
-            next.srs = createInitialFsrsCard({ todayIso, retention, initialRating: FSRS_RATINGS.GOOD });
+          if (nextDone >= itemRef.item.totalCount) {
+            ensureModuleFsrsOnProgress(draft, itemRef.mod.id, { todayIso: getLocalTodayIso() });
           }
 
           return { result: { key, progress: next } };
@@ -950,16 +946,16 @@ export async function startLocalApi({
           return;
         }
         const parsedUrl = new URL(req.url || '/reviews', 'http://127.0.0.1');
-        const phaseParam = parsedUrl.searchParams.get('phase') || 'all';
-        const phase = phaseParam === 'aprendendo' || phaseParam === 'praticando' ? phaseParam : 'all';
+        const discParam = parsedUrl.searchParams.get('disciplineId') || 'all';
+        const disciplineId = VALID_DISCIPLINE_IDS.has(discParam) ? discParam : 'all';
         const state = store.readState();
-        const queue = computeFsrsQueue(state, { phase });
-        const serializeItem = (e) => ({
-          key: e.item.id,
-          title: e.item.title,
+        const queue = computeFsrsQueue(state, { disciplineId });
+        const serializeModule = (e) => ({
+          moduleId: e.moduleId,
+          moduleName: e.mod.name,
           disciplineId: e.disc.id,
-          moduleId: e.mod.id,
-          phase: e.item.phase,
+          disciplineName: e.disc.name,
+          completionPct: e.completion.pct,
           priority: e.priority,
           dueDate: e.dueDate,
           daysUntilDue: e.daysUntilDue,
@@ -971,48 +967,62 @@ export async function startLocalApi({
           retention: queue.retention,
           dueCount: queue.dueCount,
           totalScheduled: queue.totalScheduled,
+          totalModules: queue.totalModules,
           avgRetentionPct: queue.avgRetentionPct,
-          overdue: queue.overdue.map(serializeItem),
-          today: queue.today.map(serializeItem),
-          upcoming7: queue.upcoming7.map(serializeItem),
+          overdue: queue.overdue.map(serializeModule),
+          today: queue.today.map(serializeModule),
+          upcoming7: queue.upcoming7.map(serializeModule),
+          later: queue.later.map(serializeModule),
         });
         return;
       }
 
       if (pathname.startsWith('/reviews/')) {
+        const moduleId = pathname.slice('/reviews/'.length);
+        const modRef = getModuleRefById(moduleId);
+        if (!moduleId || !modRef) {
+          throw new ApiError(400, `Módulo "${moduleId}" não existe no currículo ANPEC.`);
+        }
+        if (req.method === 'DELETE') {
+          const { result: deleted } = await store.mutateState((draft) => {
+            const ok = removeModuleFromFsrs(draft, moduleId);
+            if (!ok) {
+              throw new ApiError(404, `Módulo "${moduleId}" não está agendado no ciclo de revisões.`);
+            }
+            return { result: { ok: true, moduleId } };
+          });
+          onMutated();
+          reply(200, deleted);
+          return;
+        }
         if (req.method !== 'POST') {
           reply(405, { ok: false, error: 'Método não permitido.' });
           return;
         }
-        const key = pathname.slice('/reviews/'.length);
-        const itemRef = getItemRef(key);
-        if (!key || !itemRef) {
-          throw new ApiError(400, `Chave "${key}" não existe no currículo ANPEC.`);
-        }
         const body = await readJsonBody(req);
         if (!isPlainObject(body)) {
-          throw new ApiError(400, 'O corpo para /reviews/:key deve ser um objeto JSON.');
+          throw new ApiError(400, 'O corpo para /reviews/:moduleId deve ser um objeto JSON.');
         }
-        const rating = normalizeFsrsRating(body.rating);
+        const rawRating = body.rating !== undefined ? body.rating : body.difficulty;
+        const rating = normalizeFsrsRating(rawRating);
         if (!rating) {
-          throw new ApiError(400, 'Campo "rating" inválido. Use 1 (again), 2 (hard), 3 (good) ou 4 (easy).');
+          throw new ApiError(
+            400,
+            'Campo "rating" (ou "difficulty") inválido. Use 1 (muito_dificil), 2 (dificil), 3 (medio) ou 4 (facil).',
+          );
         }
         const { result: reviewed } = await store.mutateState((draft) => {
-          if (!isPlainObject(draft.progress)) draft.progress = {};
-          const existing = isPlainObject(draft.progress[key]) ? draft.progress[key] : {};
-          const { retention } = getReviewScheduleSettings(draft);
-          const todayIso = getLocalTodayIso();
-          const updated = applyFsrsReview(isPlainObject(existing.srs) ? existing.srs : null, rating, {
-            todayIso,
-            retention,
-          });
-          const { intervalDays, ...persistedSrs } = updated;
-          draft.progress[key] = {
-            ...existing,
-            srs: persistedSrs,
-            needsReview: rating === FSRS_RATINGS.AGAIN,
+          const updated = reviewModuleWithFsrs(draft, moduleId, rating, { todayIso: getLocalTodayIso() });
+          const { intervalDays, disc, mod, ...persistedSrs } = updated;
+          return {
+            result: {
+              moduleId,
+              disciplineId: disc.id,
+              moduleName: mod.name,
+              srs: persistedSrs,
+              intervalDays,
+            },
           };
-          return { result: { key, srs: persistedSrs, intervalDays } };
         });
         onMutated();
         reply(200, reviewed);

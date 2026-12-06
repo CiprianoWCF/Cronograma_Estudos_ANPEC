@@ -1,12 +1,15 @@
 import { priorityStars } from './anpec-catalog.js';
+import { diffDaysIso, getLocalTodayIso, parseIsoDateLocal } from './fsrs.js';
 import {
   ANPEC_DISCIPLINES,
+  MONTH_SHORT,
   escapeHtml,
   getAllModuleItems,
   getDisciplineById,
   getItemPriority,
   getItemProgress,
   getItemRef,
+  getModuleReviewCard,
   getSwatch,
   recordProgressDelta,
   setItemProgressField,
@@ -163,6 +166,19 @@ export function createDisciplinesController(deps) {
         }
 
         const isOpen = Boolean(queryLower || statusFilter !== 'all' || expandedModuleIds.has(mod.id));
+        const modSrs = getModuleReviewCard(state, mod.id);
+        let revPillHtml = '';
+        if (modSrs && modSrs.dueDate) {
+          const todayIso = getLocalTodayIso();
+          const diff = diffDaysIso(todayIso, modSrs.dueDate);
+          const dt = parseIsoDateLocal(modSrs.dueDate);
+          const dateLabel = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : modSrs.dueDate;
+          if (diff <= 0) {
+            revPillHtml = `<span class="stat-pill is-review-due">Revisar hoje</span>`;
+          } else {
+            revPillHtml = `<span class="stat-pill is-review-scheduled">Revisão: ${escapeHtml(dateLabel)}</span>`;
+          }
+        }
 
         return `
           <section class="anpec-module-card" data-mod-id="${escapeHtml(mod.id)}">
@@ -177,6 +193,7 @@ export function createDisciplinesController(deps) {
                 <span class="anpec-module-title">${escapeHtml(mod.name)}</span>
               </div>
               <div class="anpec-module-header-stats tabular">
+                ${revPillHtml}
                 <span class="stat-pill">Aprendendo: ${apDone}/${apTotal} ativ.</span>
                 ${mod.lists.length > 0 ? `<span class="stat-pill">Praticando: ${prDone}/${prTotal} quest.</span>` : ''}
               </div>
