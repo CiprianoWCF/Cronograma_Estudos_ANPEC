@@ -9,11 +9,27 @@ import {
 } from './state.js';
 import { formatClock, parseQuestionRefs } from './timer-sync.js';
 
+const PAGE_SIZE = 10;
+
 const DIFFICULTY_META = {
   facil: { label: 'Fácil', cls: 'is-facil' },
   media: { label: 'Média', cls: 'is-media' },
   dificil: { label: 'Difícil', cls: 'is-dificil' },
 };
+
+function buildPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  const left = Math.max(2, currentPage - 1);
+  const right = Math.min(totalPages - 1, currentPage + 1);
+  if (left > 2) pages.push('…');
+  for (let p = left; p <= right; p += 1) pages.push(p);
+  if (right < totalPages - 1) pages.push('…');
+  pages.push(totalPages);
+  return pages;
+}
 
 export function createQuestionsController(deps) {
   let formState = {
@@ -31,6 +47,8 @@ export function createQuestionsController(deps) {
     difficulty: 'all',
     search: '',
   };
+
+  let currentPage = 1;
 
   function getSelectedDiscipline() {
     return getDisciplineById(formState.disciplineId) || ANPEC_DISCIPLINES[0];
@@ -75,6 +93,12 @@ export function createQuestionsController(deps) {
         return true;
       });
 
+    const totalPages = Math.max(1, Math.ceil(filteredLogs.length / PAGE_SIZE));
+    currentPage = Math.max(1, Math.min(currentPage, totalPages));
+    const startIdx = (currentPage - 1) * PAGE_SIZE;
+    const endIdx = Math.min(startIdx + PAGE_SIZE, filteredLogs.length);
+    const pageLogs = filteredLogs.slice(startIdx, endIdx);
+
     const discOptionsHtml = ANPEC_DISCIPLINES.map(
       (d) => `<option value="${d.id}" ${d.id === selectedDisc.id ? 'selected' : ''}>${escapeHtml(d.name)}</option>`,
     ).join('');
@@ -91,13 +115,13 @@ export function createQuestionsController(deps) {
     ].join('');
 
     const rowsHtml =
-      filteredLogs.length === 0
+      pageLogs.length === 0
         ? `<div class="empty-state">${
             totalCount === 0
-              ? 'Nenhuma questão registrada ainda. Adicione acima ou use o Widget do Cronômetro (<strong>Shift + T</strong>) durante o estudo.'
+              ? 'Nenhuma questão registrada. Use o formulário acima para adicionar questões e classificar a dificuldade.'
               : 'Nenhuma questão corresponde aos filtros selecionados.'
           }</div>`
-        : filteredLogs
+        : pageLogs
             .map((entry) => {
               const disc = getDisciplineById(entry.disciplineId) || ANPEC_DISCIPLINES[0];
               const mod = getModuleById(disc.id, entry.moduleId);
@@ -137,7 +161,7 @@ export function createQuestionsController(deps) {
                     ${timeText ? `<span class="question-time-chip tabular" title="Tempo registrado">${timeText}</span>` : ''}
                     <span class="question-date-text tabular-muted">${formatDisplayDate(entry.date)}</span>
                     <button type="button" class="icon-btn question-delete-btn" data-qlog-delete="1" title="Remover registro" aria-label="Remover registro">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
                         <line x1="18" y1="6" x2="6" y2="18" />
                         <line x1="6" y1="6" x2="18" y2="18" />
                       </svg>
@@ -148,14 +172,49 @@ export function createQuestionsController(deps) {
             })
             .join('');
 
+    const paginationHtml =
+      filteredLogs.length > PAGE_SIZE
+        ? `
+          <nav class="questions-pagination" aria-label="Paginação de questões">
+            <span class="pagination-summary tabular-muted">
+              Mostrando ${startIdx + 1}–${endIdx} de ${filteredLogs.length}
+            </span>
+            <div class="pagination-controls">
+              <button
+                type="button"
+                class="ghost-btn pagination-nav-btn"
+                data-qpage="${currentPage - 1}"
+                ${currentPage <= 1 ? 'disabled' : ''}
+              >Anterior</button>
+              <div class="pagination-pages" role="group" aria-label="Páginas">
+                ${buildPageNumbers(currentPage, totalPages)
+                  .map((p) =>
+                    p === '…'
+                      ? '<span class="pagination-ellipsis" aria-hidden="true">…</span>'
+                      : `<button type="button" class="pagination-page-btn tabular ${p === currentPage ? 'is-active' : ''}" data-qpage="${p}" aria-current="${p === currentPage ? 'page' : 'false'}">${p}</button>`,
+                  )
+                  .join('')}
+              </div>
+              <button
+                type="button"
+                class="ghost-btn pagination-nav-btn"
+                data-qpage="${currentPage + 1}"
+                ${currentPage >= totalPages ? 'disabled' : ''}
+              >Próxima</button>
+            </div>
+          </nav>
+        `
+        : filteredLogs.length > 0
+          ? `<div class="questions-pagination is-single"><span class="pagination-summary tabular-muted">Mostrando 1–${filteredLogs.length} de ${filteredLogs.length}</span></div>`
+          : '';
+
     container.innerHTML = `
       <section class="analytics-panel question-form-card">
         <div class="question-form-head">
           <div>
-            <h2>Registrar resolução de questões</h2>
-            <p class="chart-sub">Informe a disciplina, o módulo, a fase e um ou mais códigos separados por vírgula (ex: ANPEC 2023/Q05, ANPEC 2024/Q12).</p>
+            <h2>Adicionar questões</h2>
+            <p class="chart-sub">Escolha a disciplina, o módulo, a fase e informe um ou mais códigos separados por vírgula.</p>
           </div>
-          <span class="shortcut-badge" title="Atalho para pausar o cronômetro e classificar questões">Atalho: Shift + T</span>
         </div>
 
         <form id="question-entry-form" class="question-entry-form">
@@ -171,7 +230,7 @@ export function createQuestionsController(deps) {
             </label>
 
             <div class="field-label">
-              <span>Momento de estudo</span>
+              <span>Fase</span>
               <div class="segmented-control" role="group" aria-label="Fase de estudo">
                 <button type="button" class="seg-btn ${formState.phase === 'aprendendo' ? 'is-active' : ''}" data-qphase="aprendendo">Aprendendo</button>
                 <button type="button" class="seg-btn ${formState.phase === 'praticando' ? 'is-active' : ''}" data-qphase="praticando">Praticando</button>
@@ -181,12 +240,12 @@ export function createQuestionsController(deps) {
 
           <div class="question-form-grid question-form-grid-bottom">
             <label class="field-label">
-              <span>Questão(ões)</span>
-              <input id="qform-refs" type="text" class="text-input" maxlength="240" value="${escapeHtml(formState.questionText)}" placeholder="Ex: ANPEC 2023/Q05, ANPEC 2023/Q06" />
+              <span>Questões</span>
+              <input id="qform-refs" type="text" class="text-input" maxlength="240" value="${escapeHtml(formState.questionText)}" placeholder="ANPEC 2023/Q05, ANPEC 2023/Q06" />
             </label>
 
             <div class="field-label">
-              <span>Dificuldade percebida</span>
+              <span>Dificuldade</span>
               <div class="segmented-control" role="group" aria-label="Dificuldade">
                 <button type="button" class="seg-btn diff-opt is-facil ${formState.difficulty === 'facil' ? 'is-active' : ''}" data-qdiff="facil">Fácil</button>
                 <button type="button" class="seg-btn diff-opt is-media ${formState.difficulty === 'media' ? 'is-active' : ''}" data-qdiff="media">Média</button>
@@ -195,23 +254,22 @@ export function createQuestionsController(deps) {
             </div>
 
             <label class="field-label">
-              <span>Observação rápida (opcional)</span>
-              <input id="qform-note" type="text" class="text-input" maxlength="200" value="${escapeHtml(formState.note)}" placeholder="Ex: Errei mudança de variáveis / revisar teorema" />
+              <span>Observação (opcional)</span>
+              <input id="qform-note" type="text" class="text-input" maxlength="200" value="${escapeHtml(formState.note)}" placeholder="Revisar mudança de variáveis ou teorema" />
             </label>
           </div>
 
           <div class="question-form-actions">
-            <button type="submit" class="primary-btn">Registrar questão(ões)</button>
-            <button id="qform-launch-widget-btn" type="button" class="ghost-btn">Iniciar no Widget Flutuante</button>
+            <button type="submit" class="primary-btn">Adicionar questões</button>
           </div>
         </form>
       </section>
 
       <div class="kpi-grid questions-kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Questões registradas</div>
+          <div class="kpi-label">Registradas</div>
           <div class="kpi-value">${totalCount}</div>
-          <div class="kpi-sub">Total acumulado no histórico</div>
+          <div class="kpi-sub">Total no histórico</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Fáceis</div>
@@ -230,11 +288,14 @@ export function createQuestionsController(deps) {
         </div>
       </div>
 
-      <section class="analytics-panel">
+      <section class="analytics-panel questions-history-panel">
         <div class="questions-list-head">
-          <h2>Histórico de questões resolvidas (${filteredLogs.length})</h2>
+          <div>
+            <h2>Histórico (${filteredLogs.length})</h2>
+            <p class="chart-sub">Exibição em blocos de ${PAGE_SIZE} questões para manter a leitura limpa.</p>
+          </div>
           <div class="questions-filter-bar">
-            <input id="qfilter-search" type="search" class="text-input compact-input" value="${escapeHtml(filters.search)}" placeholder="Buscar ANPEC XXXX/QXX ou módulo..." />
+            <input id="qfilter-search" type="search" class="text-input compact-input" value="${escapeHtml(filters.search)}" placeholder="Buscar questão ou módulo..." />
             <select id="qfilter-disc" class="select-input compact-select">${filterDiscOptionsHtml}</select>
             <select id="qfilter-phase" class="select-input compact-select">
               <option value="all" ${filters.phase === 'all' ? 'selected' : ''}>Todas as fases</option>
@@ -242,7 +303,7 @@ export function createQuestionsController(deps) {
               <option value="praticando" ${filters.phase === 'praticando' ? 'selected' : ''}>Praticando</option>
             </select>
             <select id="qfilter-diff" class="select-input compact-select">
-              <option value="all" ${filters.difficulty === 'all' ? 'selected' : ''}>Todas dificuldades</option>
+              <option value="all" ${filters.difficulty === 'all' ? 'selected' : ''}>Todas as dificuldades</option>
               <option value="dificil" ${filters.difficulty === 'dificil' ? 'selected' : ''}>Difícil</option>
               <option value="media" ${filters.difficulty === 'media' ? 'selected' : ''}>Média</option>
               <option value="facil" ${filters.difficulty === 'facil' ? 'selected' : ''}>Fácil</option>
@@ -251,6 +312,7 @@ export function createQuestionsController(deps) {
         </div>
 
         <div id="questions-log-list" class="questions-log-list">${rowsHtml}</div>
+        ${paginationHtml}
       </section>
     `;
 
@@ -296,7 +358,7 @@ export function createQuestionsController(deps) {
       e.preventDefault();
       const refs = parseQuestionRefs(refsInput.value);
       if (refs.length === 0) {
-        deps.onNotify('Informe pelo menos uma questão (ex: ANPEC 2023/Q05).');
+        deps.onNotify('Informe pelo menos uma questão (ANPEC 2023/Q05).');
         refsInput.focus();
         return;
       }
@@ -317,24 +379,14 @@ export function createQuestionsController(deps) {
       deps.onAddQuestionLogs(entries);
       formState.questionText = '';
       formState.note = '';
-      render();
-    });
-
-    document.getElementById('qform-launch-widget-btn').addEventListener('click', () => {
-      const refs = parseQuestionRefs(refsInput.value);
-      deps.onLaunchWidgetSession({
-        disciplineId: formState.disciplineId,
-        moduleId: formState.moduleId,
-        phase: formState.phase,
-        questionRefs: refs,
-      });
-      formState.questionText = '';
+      currentPage = 1;
       render();
     });
 
     const searchInput = document.getElementById('qfilter-search');
     searchInput.addEventListener('input', () => {
       filters.search = searchInput.value;
+      currentPage = 1;
       const selStart = searchInput.selectionStart;
       render();
       const restored = document.getElementById('qfilter-search');
@@ -346,17 +398,33 @@ export function createQuestionsController(deps) {
 
     document.getElementById('qfilter-disc').addEventListener('change', (e) => {
       filters.disciplineId = e.target.value;
+      currentPage = 1;
       render();
     });
 
     document.getElementById('qfilter-phase').addEventListener('change', (e) => {
       filters.phase = e.target.value;
+      currentPage = 1;
       render();
     });
 
     document.getElementById('qfilter-diff').addEventListener('change', (e) => {
       filters.difficulty = e.target.value;
+      currentPage = 1;
       render();
+    });
+
+    container.querySelectorAll('[data-qpage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextPage = Number(btn.dataset.qpage);
+        if (!Number.isFinite(nextPage) || nextPage < 1 || nextPage > totalPages || nextPage === currentPage) {
+          return;
+        }
+        currentPage = nextPage;
+        render();
+        const historyPanel = container.querySelector('.questions-history-panel');
+        historyPanel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
     });
 
     document.getElementById('questions-log-list').addEventListener('click', (e) => {

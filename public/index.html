@@ -1,388 +1,393 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cronograma ANPEC — Planejamento de Estudos e Rotina</title>
-  <link rel="icon" type="image/png" href="/assets/favicon.png" />
-  <link rel="apple-touch-icon" href="/assets/app-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
-</head>
-<body>
-  <div class="app-shell">
-    <!-- Top Bar -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <button id="toggle-sidebar-btn" class="icon-btn" type="button" aria-label="Alternar painel lateral" title="Alternar painel lateral" aria-expanded="false">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
-        </button>
-
-        <div class="brand">
-          <img src="/assets/logo-anpec.png" alt="ANPEC" class="brand-logo" />
-          <div class="brand-text">
-            <span id="save-status" class="save-status" aria-live="polite">Salvo localmente</span>
-          </div>
-        </div>
-
-        <nav class="view-switcher" aria-label="Alternar visualização">
-          <button class="view-tab is-active" data-view="grid" type="button">Grade semanal</button>
-          <button class="view-tab" data-view="disciplines" type="button">Conteúdo ANPEC</button>
-          <button class="view-tab" data-view="questions" type="button">Questões</button>
-          <button class="view-tab" data-view="analytics" type="button">Painel ANPEC</button>
-        </nav>
-      </div>
-
-      <div class="topbar-center" id="week-controls">
-        <div class="week-nav" role="group" aria-label="Navegação da semana">
-          <button id="prev-week-btn" class="icon-btn" type="button" aria-label="Semana anterior" title="Semana anterior">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="15 18 9 12 15 6" />
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cronograma ANPEC</title>
+    <link rel="icon" type="image/png" href="/assets/favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/app-icon.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Unified macOS 27 Liquid Glass Toolbar -->
+      <header class="topbar" role="banner">
+        <div class="topbar-left">
+          <button
+            id="toggle-sidebar-btn"
+            class="icon-btn glass-icon-btn"
+            type="button"
+            aria-label="Mostrar ou ocultar barra lateral"
+            aria-expanded="true"
+            title="Barra lateral"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <line x1="9" y1="4" x2="9" y2="20" />
             </svg>
           </button>
-          <span id="week-range-label" class="week-range-label">Semana atual</span>
-          <button id="next-week-btn" class="icon-btn" type="button" aria-label="Próxima semana" title="Próxima semana">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="9 18 15 12 9 6" />
+
+          <div class="brand">
+            <img src="/assets/logo-anpec.png" alt="ANPEC" class="brand-logo" />
+            <div class="brand-text">
+              <span id="save-status" class="save-status" aria-live="polite">Salvo</span>
+            </div>
+          </div>
+
+          <nav class="view-switcher" aria-label="Visualizações principais">
+            <button type="button" class="view-tab is-active" data-view="grid">Grade semanal</button>
+            <button type="button" class="view-tab" data-view="disciplines">Conteúdo</button>
+            <button type="button" class="view-tab" data-view="questions">Questões</button>
+            <button type="button" class="view-tab" data-view="analytics">Painel</button>
+          </nav>
+        </div>
+
+        <div class="topbar-center">
+          <div class="week-nav" role="group" aria-label="Navegação de semana">
+            <button id="prev-week-btn" class="icon-btn" type="button" aria-label="Semana anterior" title="Semana anterior">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+            <span id="week-range-label" class="week-range-label">—</span>
+            <button id="next-week-btn" class="icon-btn" type="button" aria-label="Próxima semana" title="Próxima semana">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+          </div>
+          <button id="today-btn" class="ghost-btn glass-pill-btn" type="button">Hoje</button>
+        </div>
+
+        <div class="topbar-right">
+          <button id="timer-trigger-btn" class="ghost-btn glass-pill-btn timer-trigger" type="button" title="Abrir cronômetro">
+            <span class="timer-dot" aria-hidden="true"></span>
+            <span id="timer-trigger-text">Cronômetro</span>
+          </button>
+
+          <button id="new-block-btn" class="primary-btn capsule-btn" type="button">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            Novo bloco
+          </button>
+
+          <div class="backup-menu-wrap">
+            <button id="backup-btn" class="ghost-btn glass-pill-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              Dados
+            </button>
+            <div id="backup-dropdown" class="dropdown-menu" hidden>
+              <button id="export-backup-btn" type="button" class="dropdown-item">Exportar backup</button>
+              <button id="import-backup-btn" type="button" class="dropdown-item">Restaurar backup</button>
+              <div class="dropdown-divider"></div>
+              <button id="reset-progress-btn" type="button" class="dropdown-item is-danger">Zerar progresso ANPEC</button>
+            </div>
+            <input id="import-file-input" type="file" accept="application/json" hidden />
+          </div>
+        </div>
+      </header>
+
+      <!-- Workspace -->
+      <div class="workspace">
+        <!-- macOS Sidebar -->
+        <aside id="sidebar" class="sidebar" aria-label="Resumo e filtros">
+          <section class="sidebar-section">
+            <div class="sidebar-header">
+              <h2 class="sidebar-title">Semana</h2>
+              <span id="week-total-hours" class="tabular-muted">0h</span>
+            </div>
+            <div class="sidebar-balance-card">
+              <div class="balance-bar" aria-label="Equilíbrio entre estudo e vida pessoal">
+                <div id="balance-study-fill" class="balance-study" style="width: 50%"></div>
+                <div id="balance-personal-fill" class="balance-personal" style="width: 50%"></div>
+              </div>
+              <div class="balance-legend">
+                <span class="legend-item">
+                  <span class="legend-dot study"></span>
+                  Estudo <strong id="week-study-hours">0h</strong>
+                </span>
+                <span class="legend-item">
+                  <span class="legend-dot personal"></span>
+                  Pessoal <strong id="week-personal-hours">0h</strong>
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <section class="sidebar-section">
+            <div class="sidebar-header">
+              <h2 class="sidebar-title">Disciplinas</h2>
+              <button id="clear-filter-btn" type="button" class="text-btn" hidden>Limpar</button>
+            </div>
+            <ul id="sidebar-discipline-list" class="discipline-filter-list"></ul>
+            <p class="sidebar-hint">Clique em uma disciplina para filtrar a grade semanal.</p>
+          </section>
+
+          <section class="sidebar-section">
+            <div class="sidebar-header">
+              <h2 class="sidebar-title">Grade</h2>
+            </div>
+            <label class="select-field">
+              <span class="sr-only">Faixa de horários</span>
+              <select id="hour-range-select">
+                <option value="6-23">06:00–23:00 (padrão)</option>
+                <option value="0-24">00:00–24:00 (dia inteiro)</option>
+              </select>
+            </label>
+            <button id="copy-prev-week-btn" type="button" class="ghost-btn full-width">
+              Copiar semana anterior
+            </button>
+          </section>
+        </aside>
+
+        <!-- Main View Area -->
+        <main class="main-area" role="main">
+          <!-- View 1: Weekly Grid -->
+          <section id="view-grid" class="view-pane is-active" aria-label="Grade semanal">
+            <div id="grid-container" class="grid-container"></div>
+          </section>
+
+          <!-- View 2: ANPEC Content -->
+          <section id="view-disciplines" class="view-pane" hidden aria-label="Conteúdo ANPEC">
+            <div class="pane-scroll">
+              <div class="pane-header">
+                <div>
+                  <h1 class="pane-title">Conteúdo ANPEC</h1>
+                  <p class="pane-subtitle">Acompanhe aulas, listas e revisões das quatro disciplinas do edital.</p>
+                </div>
+                <span id="content-strategy-badge" class="pill-badge"></span>
+              </div>
+              <div id="disciplines-board" class="anpec-content-root"></div>
+            </div>
+          </section>
+
+          <!-- View 3: Questions -->
+          <section id="view-questions" class="view-pane" hidden aria-label="Questões ANPEC">
+            <div class="pane-scroll">
+              <div class="pane-header">
+                <div>
+                  <h1 class="pane-title">Questões</h1>
+                  <p class="pane-subtitle">Registre questões resolvidas por módulo e classifique o nível de dificuldade.</p>
+                </div>
+              </div>
+              <div id="questions-content" class="questions-content"></div>
+            </div>
+          </section>
+
+          <!-- View 4: Analytics -->
+          <section id="view-analytics" class="view-pane" hidden aria-label="Painel ANPEC">
+            <div class="pane-scroll">
+              <div class="pane-header">
+                <div>
+                  <h1 class="pane-title">Painel ANPEC</h1>
+                  <p class="pane-subtitle">Acompanhe o ritmo de estudo, o avanço do edital e os módulos que pedem reforço.</p>
+                </div>
+                <div class="pane-header-actions">
+                  <span id="analytics-week-badge" class="pill-badge"></span>
+                  <button id="open-export-report-btn" type="button" class="primary-btn capsule-btn">Exportar relatório</button>
+                </div>
+              </div>
+              <div id="analytics-content" class="analytics-content"></div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <!-- Docked Liquid Glass Timer Bar -->
+      <section id="timer-bar" class="timer-bar" hidden aria-label="Cronômetro de estudo">
+        <div class="timer-bar-left">
+          <span class="timer-pulse" aria-hidden="true"></span>
+          <div class="timer-bar-meta">
+            <div id="timer-target-label" class="timer-target-label">Sessão livre de estudo</div>
+            <div id="timer-mode-sub" class="timer-mode-sub">Cronômetro livre</div>
+          </div>
+        </div>
+        <div class="timer-bar-center">
+          <span id="timer-display" class="timer-display">00:00</span>
+          <div class="timer-mode-switch" role="group" aria-label="Modo do cronômetro">
+            <button type="button" class="mode-chip is-active" data-mode="stopwatch">Livre</button>
+            <button type="button" class="mode-chip" data-mode="pomo25">25m</button>
+            <button type="button" class="mode-chip" data-mode="pomo50">50m</button>
+          </div>
+        </div>
+        <div class="timer-bar-right">
+          <button id="timer-play-pause-btn" type="button" class="primary-btn capsule-btn">Iniciar</button>
+          <button id="timer-reset-btn" type="button" class="ghost-btn">Zerar</button>
+          <button id="timer-log-btn" type="button" class="ghost-btn" hidden>Registrar tempo</button>
+          <button id="timer-close-btn" type="button" class="icon-btn" aria-label="Fechar cronômetro" title="Fechar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
             </svg>
           </button>
         </div>
-        <button id="today-btn" class="ghost-btn" type="button">Hoje</button>
-        <button id="copy-prev-week-btn" class="ghost-btn" type="button" title="Copiar blocos da semana anterior para esta semana">Copiar semana anterior</button>
-      </div>
+      </section>
+    </div>
 
-      <div class="topbar-right">
-        <button id="open-timer-btn" class="ghost-btn timer-trigger" type="button" title="Abrir cronômetro de estudo">
-          <span class="timer-dot" aria-hidden="true"></span>
-          <span id="topbar-timer-text">Cronômetro</span>
-        </button>
-
-        <div class="backup-menu-wrap">
-          <button id="backup-btn" class="ghost-btn" type="button" aria-expanded="false" aria-haspopup="menu">Backup</button>
-          <div id="backup-dropdown" class="dropdown-menu" role="menu" hidden>
-            <button id="export-backup-btn" class="dropdown-item" type="button" role="menuitem">Exportar backup (JSON)</button>
-            <button id="import-backup-btn" class="dropdown-item" type="button" role="menuitem">Importar backup (JSON)</button>
-            <div class="dropdown-divider" role="separator"></div>
-            <button id="reset-progress-btn" class="dropdown-item is-danger" type="button" role="menuitem">Zerar progresso ANPEC</button>
+    <!-- Modal: Create / Edit Block (macOS Sheet) -->
+    <div id="block-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="block-modal-title">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <div>
+            <h2 id="block-modal-title" class="modal-title">Novo bloco</h2>
+            <p id="block-modal-duration-hint" class="modal-subtitle"></p>
           </div>
-          <input id="import-file-input" type="file" accept=".json,application/json" hidden />
+          <button id="close-block-modal-btn" type="button" class="icon-btn" aria-label="Fechar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
-        <button id="new-block-btn" class="primary-btn" type="button">+ Novo bloco</button>
-      </div>
-    </header>
-
-    <!-- Main Layout -->
-    <div class="workspace">
-      <aside id="sidebar" class="sidebar is-collapsed" aria-label="Resumo e disciplinas">
-        <section class="sidebar-section">
-          <div class="sidebar-header">
-            <h2 class="sidebar-title">Equilíbrio da semana</h2>
-            <span id="week-total-hours" class="tabular-muted">0m</span>
+        <form id="block-form" class="modal-body">
+          <div class="kind-toggle" role="group" aria-label="Tipo de bloco">
+            <button type="button" class="kind-btn is-active" data-kind="study">Estudo ANPEC</button>
+            <button type="button" class="kind-btn" data-kind="personal">Agenda pessoal</button>
           </div>
-          <div class="balance-bar" role="img" aria-label="Proporção entre estudo e agenda pessoal">
-            <div id="balance-study-fill" class="balance-study" style="width: 50%"></div>
-            <div id="balance-personal-fill" class="balance-personal" style="width: 50%"></div>
-          </div>
-          <div class="balance-legend">
-            <div class="legend-item">
-              <span class="legend-dot study"></span>
-              <span>Estudo</span>
-              <strong id="week-study-hours" class="tabular">0m</strong>
-            </div>
-            <div class="legend-item">
-              <span class="legend-dot personal"></span>
-              <span>Vida pessoal</span>
-              <strong id="week-personal-hours" class="tabular">0m</strong>
-            </div>
-          </div>
-        </section>
 
-        <section class="sidebar-section sidebar-disciplines">
-          <div class="sidebar-header">
-            <h2 class="sidebar-title">Disciplinas ANPEC</h2>
+          <div class="form-row-3">
+            <label class="field">
+              <span>Dia</span>
+              <select id="block-date" required></select>
+            </label>
+            <label class="field">
+              <span>Início</span>
+              <select id="block-start-slot" required></select>
+            </label>
+            <label class="field">
+              <span>Término</span>
+              <select id="block-end-slot" required></select>
+            </label>
           </div>
-          <p class="sidebar-hint">Clique para destacar os blocos na grade.</p>
-          <ul id="sidebar-discipline-list" class="discipline-filter-list"></ul>
-          <button id="clear-filter-btn" class="ghost-btn full-width" type="button" hidden>Mostrar todas</button>
-        </section>
 
-        <section class="sidebar-section">
-          <div class="sidebar-header">
-            <h2 class="sidebar-title">Faixa de horários</h2>
+          <div class="form-row-2">
+            <label class="field">
+              <span>Título (opcional)</span>
+              <input id="block-title" type="text" placeholder="Ex.: Revisão de Micro + Lista 1" />
+            </label>
+            <label class="field">
+              <span>Tempo realizado (min)</span>
+              <input id="block-actual-minutes" type="number" min="0" max="1440" step="5" value="0" />
+            </label>
           </div>
-          <label class="select-field">
-            <span class="sr-only">Selecionar faixa de horários visíveis</span>
-            <select id="hour-range-select">
-              <option value="6-23">06:00 às 23:00 (padrão)</option>
-              <option value="0-24">00:00 às 24:00 (dia completo)</option>
-            </select>
-          </label>
-          <p class="sidebar-hint">Arraste na grade para criar blocos em intervalos de 15 minutos.</p>
-        </section>
-      </aside>
 
-      <main class="main-area">
-        <!-- View 1: Weekly 15-min Vertical Grid (Uncluttered Home) -->
-        <section id="view-grid" class="view-pane is-active" aria-label="Grade semanal">
-          <div id="grid-container" class="grid-container"></div>
-        </section>
-
-        <!-- View 2: Official ANPEC Syllabus & Lesson/List Tracker -->
-        <section id="view-disciplines" class="view-pane" aria-label="Conteúdo ANPEC" hidden>
-          <div class="pane-scroll">
-            <div class="pane-header">
+          <!-- Study Entries -->
+          <div id="study-entries-section" class="study-entries-section">
+            <div class="section-row">
               <div>
-                <h1 class="pane-title">Conteúdo oficial ANPEC</h1>
-                <p class="pane-subtitle">Módulos, aulas (Aprendendo) e listas (Praticando) das 4 disciplinas, com registro de atividades, revisão e observações.</p>
+                <h3 class="section-heading">Disciplinas e aulas do bloco</h3>
+                <p class="section-help">Adicione uma ou mais matérias e marque o progresso durante o estudo.</p>
               </div>
-              <div id="content-strategy-badge" class="pill-badge">Estratégia: Extensivo (Sem EB+)</div>
+              <button id="add-study-entry-btn" type="button" class="ghost-btn">+ Matéria</button>
             </div>
-            <div id="disciplines-board" class="anpec-content-root"></div>
+            <div id="study-entries-list" class="study-entries-list"></div>
           </div>
-        </section>
 
-        <!-- View 2b: Dedicated Questions Tracker -->
-        <section id="view-questions" class="view-pane" aria-label="Resolução de Questões" hidden>
-          <div class="pane-scroll">
-            <div class="pane-header">
-              <div>
-                <h1 class="pane-title">Resolução de questões ANPEC</h1>
-                <p class="pane-subtitle">Registre questões por disciplina e módulo, integre ao widget do cronômetro (Shift + T) e acompanhe dificuldades no Painel.</p>
-              </div>
-            </div>
-            <div id="questions-content" class="questions-content"></div>
+          <!-- Personal Details -->
+          <div id="personal-section" class="personal-section" hidden>
+            <label class="field">
+              <span>Categoria</span>
+              <select id="block-personal-category">
+                <option value="Saúde & Treino">Saúde e treino</option>
+                <option value="Alimentação">Alimentação</option>
+                <option value="Descanso & Lazer">Descanso e lazer</option>
+                <option value="Trabalho & Compromissos">Trabalho e compromissos</option>
+                <option value="Família & Social">Família e social</option>
+              </select>
+            </label>
           </div>
-        </section>
 
-        <!-- View 3: Dedicated ANPEC Tracking & Time Control Panel -->
-        <section id="view-analytics" class="view-pane" aria-label="Painel ANPEC" hidden>
-          <div class="pane-scroll">
-            <div class="pane-header">
-              <div>
-                <h1 class="pane-title">Painel ANPEC e controle de tempo</h1>
-                <p class="pane-subtitle">Visão geral de Aprendendo e Praticando, gráficos de evolução, divisão do tempo por matéria e metas semanais.</p>
-              </div>
-              <div class="pane-header-actions">
-                <span id="analytics-week-badge" class="pill-badge">Semana selecionada</span>
-                <button id="open-export-report-btn" class="primary-btn" type="button">Exportar relatório (PDF / PNG)</button>
-              </div>
+          <label class="field">
+            <span>Notas</span>
+            <textarea id="block-notes" rows="2" placeholder="Observações, exercícios pendentes ou lembretes..."></textarea>
+          </label>
+
+          <div class="modal-footer">
+            <div class="modal-footer-left">
+              <button id="delete-block-btn" type="button" class="danger-btn" hidden>Excluir</button>
+              <button id="start-block-timer-btn" type="button" class="ghost-btn" hidden>Iniciar cronômetro</button>
             </div>
-            <div id="analytics-content" class="analytics-content"></div>
+            <div class="modal-footer-right">
+              <button id="cancel-block-modal-btn" type="button" class="ghost-btn">Cancelar</button>
+              <button type="submit" class="primary-btn">Salvar</button>
+            </div>
           </div>
-        </section>
-      </main>
+        </form>
+      </div>
     </div>
 
-    <!-- Docked Timer Bar -->
-    <div id="timer-bar" class="timer-bar" hidden aria-live="polite">
-      <div class="timer-bar-left">
-        <span class="timer-pulse" aria-hidden="true"></span>
-        <div class="timer-bar-meta">
-          <div id="timer-target-label" class="timer-target-label">Sessão livre de estudo</div>
-          <div id="timer-mode-sub" class="timer-mode-sub">Cronômetro contínuo</div>
-        </div>
-      </div>
-
-      <div class="timer-bar-center">
-        <div id="timer-display" class="timer-display tabular">00:00</div>
-        <div class="timer-mode-switch" role="group" aria-label="Modo do cronômetro">
-          <button id="timer-mode-stopwatch" class="mode-chip is-active" type="button">Livre</button>
-          <button id="timer-mode-pomo25" class="mode-chip" type="button">Foco 25m</button>
-          <button id="timer-mode-pomo50" class="mode-chip" type="button">Foco 50m</button>
-        </div>
-      </div>
-
-      <div class="timer-bar-right">
-        <button id="timer-play-pause-btn" class="primary-btn" type="button">Iniciar</button>
-        <button id="timer-log-btn" class="ghost-btn" type="button">Concluir e registrar</button>
-        <button id="timer-widget-btn" class="icon-btn" type="button" aria-label="Abrir widget flutuante" title="Widget flutuante (sempre no topo)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="3" />
-            <rect x="12" y="12" width="7" height="6" rx="1" fill="currentColor" stroke="none" />
-          </svg>
-        </button>
-        <button id="timer-close-btn" class="icon-btn" type="button" aria-label="Fechar cronômetro" title="Fechar cronômetro">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Block Editor Modal -->
-  <div id="block-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="block-modal-title">
-    <div class="modal-panel">
-      <div class="modal-header">
-        <div>
-          <h2 id="block-modal-title" class="modal-title">Novo bloco</h2>
-          <p id="block-modal-duration-hint" class="modal-subtitle tabular">1h 00m</p>
-        </div>
-        <button id="close-block-modal-btn" class="icon-btn" type="button" aria-label="Fechar janela">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-
-      <form id="block-form" class="modal-body">
-        <div class="kind-toggle" role="radiogroup" aria-label="Tipo de bloco">
-          <button type="button" class="kind-btn is-active" data-kind="study" aria-pressed="true">Estudo</button>
-          <button type="button" class="kind-btn" data-kind="personal" aria-pressed="false">Agenda pessoal</button>
+    <!-- Modal: Export Analytics Report (macOS Sheet) -->
+    <div id="export-report-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+      <div class="modal-panel modal-panel-sm">
+        <div class="modal-header">
+          <div>
+            <h2 id="export-modal-title" class="modal-title">Exportar relatório</h2>
+            <p class="modal-subtitle">Escolha as seções e o formato do documento.</p>
+          </div>
+          <button id="close-export-modal-btn" type="button" class="icon-btn" aria-label="Fechar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
-        <div class="form-row-3">
+        <form id="export-report-form" class="modal-body">
           <label class="field">
-            <span>Dia</span>
-            <select id="block-date" required></select>
+            <span>Nome no cabeçalho (opcional)</span>
+            <input id="report-student-name" type="text" placeholder="Seu nome" />
+            <small class="field-help">Aparece no topo do relatório exportado.</small>
           </label>
-          <label class="field">
-            <span>Início</span>
-            <select id="block-start-slot" required></select>
-          </label>
-          <label class="field">
-            <span>Término</span>
-            <select id="block-end-slot" required></select>
-          </label>
-        </div>
 
-        <div class="form-row-2">
-          <label class="field">
-            <span>Título do bloco <small>(opcional para estudo)</small></span>
-            <input id="block-title" type="text" placeholder="Ex.: Ciclo Matinal, Treino, Revisão..." />
-          </label>
-          <label class="field">
-            <span>Tempo realizado (min)</span>
-            <input id="block-actual-minutes" type="number" min="0" max="1440" step="5" value="0" />
-          </label>
-        </div>
-
-        <!-- Study Entries Section -->
-        <div id="study-entries-section" class="study-entries-section">
-          <div class="section-row">
-            <div>
-              <h3 class="section-heading">Módulos e aulas neste horário</h3>
-              <p class="section-help">Combine mais de uma disciplina ou módulo oficial da ANPEC no mesmo bloco.</p>
+          <div class="field">
+            <span>Seções incluídas</span>
+            <div class="export-checklist">
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="overview" checked />
+                <span>Resumo geral (Aprendendo e Praticando + previsões)</span>
+              </label>
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="timePie" checked />
+                <span>Divisão do tempo de estudo por matéria</span>
+              </label>
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="disciplineProgress" checked />
+                <span>Progresso por matéria</span>
+              </label>
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="priorities" checked />
+                <span>Visão por prioridades</span>
+              </label>
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="evolution" checked />
+                <span>Evolução semanal de atividades e questões</span>
+              </label>
+              <label class="export-check-row">
+                <input type="checkbox" name="section" value="weeklyAndReview" checked />
+                <span>Indicadores da semana e fila de revisão</span>
+              </label>
             </div>
-            <button id="add-study-entry-btn" class="ghost-btn" type="button">+ Adicionar módulo</button>
           </div>
-          <div id="study-entries-list" class="study-entries-list"></div>
-        </div>
 
-        <!-- Personal Category Section -->
-        <div id="personal-section" class="personal-section" hidden>
-          <label class="field">
-            <span>Categoria pessoal</span>
-            <select id="block-personal-category">
-              <option value="Saúde & Treino">Saúde & Treino</option>
-              <option value="Descanso">Descanso</option>
-              <option value="Trabalho">Trabalho</option>
-              <option value="Social">Social</option>
-              <option value="Compromissos">Compromissos</option>
-              <option value="Rotina">Rotina</option>
-            </select>
-          </label>
-        </div>
-
-        <label class="field">
-          <span>Observações do horário</span>
-          <textarea id="block-notes" rows="2" placeholder="Anotações rápidas sobre este horário..."></textarea>
-        </label>
-
-        <div class="modal-footer">
-          <div class="modal-footer-left">
-            <button id="delete-block-btn" class="danger-btn" type="button" hidden>Excluir bloco</button>
-            <button id="start-block-timer-btn" class="ghost-btn" type="button">Iniciar cronômetro</button>
+          <div class="modal-footer">
+            <button id="cancel-export-modal-btn" type="button" class="ghost-btn">Cancelar</button>
+            <div class="modal-footer-right">
+              <button id="export-png-btn" type="button" class="ghost-btn">Baixar PNG</button>
+              <button id="export-pdf-btn" type="button" class="primary-btn">Salvar PDF</button>
+            </div>
           </div>
-          <div class="modal-footer-right">
-            <button id="cancel-block-modal-btn" class="ghost-btn" type="button">Cancelar</button>
-            <button type="submit" class="primary-btn">Salvar bloco</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Export Report Modal -->
-  <div id="export-report-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
-    <div class="modal-panel modal-panel-sm">
-      <div class="modal-header">
-        <div>
-          <h2 id="export-modal-title" class="modal-title">Exportar relatório de métricas</h2>
-          <p class="modal-subtitle">Escolha seu nome e quais blocos de métricas incluir no arquivo.</p>
-        </div>
-        <button id="close-export-modal-btn" class="icon-btn" type="button" aria-label="Fechar janela">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
+        </form>
       </div>
-      <form id="export-report-form" class="modal-body">
-        <label class="field">
-          <span>Nome exibido no relatório</span>
-          <input id="report-student-name" type="text" placeholder="Ex.: Seu nome ou apelido" maxlength="80" />
-          <small class="field-help">Como o app não possui login, este nome aparecerá no cabeçalho do PDF ou PNG exportado.</small>
-        </label>
-
-        <div class="field">
-          <span>Métricas para compartilhar</span>
-          <div class="export-checklist">
-            <label class="export-check-row">
-              <input type="checkbox" name="section" value="overview" checked />
-              <span>Resumo geral (Aprendendo & Praticando + previsões)</span>
-            </label>
-            <label class="export-check-row">
-              <input type="checkbox" name="section" value="timePie" checked />
-              <span>Divisão do tempo de estudo (gráfico de pizza por matéria)</span>
-            </label>
-            <label class="export-check-row">
-              <input type="checkbox" name="section" value="disciplineProgress" checked />
-              <span>Progresso por matéria (gráfico de barras)</span>
-            </label>
-            <label class="export-check-row">
-              <input type="checkbox" name="section" value="priorities" checked />
-              <span>Visão por prioridades (Alta, Média e Baixa)</span>
-            </label>
-            <label class="export-check-row">
-              <input type="checkbox" name="section" value="evolution" checked />
-              <span>Evolução semanal (atividades e questões)</span>
-            </label>
-            <label class="export-check-row">
-              <input type="checkbox" name="section" value="weeklyAndReview" checked />
-              <span>Tempo semanal e fila de revisão</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="modal-footer">
-          <div class="modal-footer-left">
-            <button id="cancel-export-modal-btn" class="ghost-btn" type="button">Cancelar</button>
-          </div>
-          <div class="modal-footer-right">
-            <button id="export-png-btn" class="ghost-btn" type="button">Baixar PNG</button>
-            <button id="export-pdf-btn" class="primary-btn" type="button">Exportar PDF</button>
-          </div>
-        </div>
-      </form>
     </div>
-  </div>
 
-  <!-- Print-only Report Root -->
-  <div id="print-report-root" class="print-report-root" aria-hidden="true"></div>
+    <!-- Print / PDF Report Root -->
+    <div id="print-report-root" class="print-report-root" aria-hidden="true"></div>
 
-  <!-- Toast Container -->
-  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/js/main.js"></script>
-</body>
+    <script type="module" src="/js/main.js"></script>
+  </body>
 </html>

@@ -192,7 +192,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
           <div><div class="kpi-label">Pendentes</div><div class="kpi-value">${praticando.pendingCount}</div></div>
           <div><div class="kpi-label">Progresso</div><div class="kpi-value">${prPct}%</div></div>
         </div>
-        <div class="progress-track"><div class="progress-fill" style="width:${prPct}%;background:#0F766E"></div></div>
+        <div class="progress-track"><div class="progress-fill" style="width:${prPct}%;background:var(--apple-teal)"></div></div>
       </section>
     </div>
 
@@ -306,7 +306,7 @@ export function renderAnalyticsView(container, badgeEl, state, weekStart, callba
         <h3 class="hard-modules-title">Módulos com maior dificuldade</h3>
         ${
           diffMetrics.hardestModules.length === 0
-            ? '<div class="empty-state">Nenhuma questão classificada ainda. Use a aba <strong>Questões</strong> ou o atalho <strong>Shift + T</strong> no Widget do Cronômetro para registrar fáceis, médias e difíceis.</div>'
+            ? '<div class="empty-state">Nenhuma questão classificada. Use a aba <strong>Questões</strong> para registrar e classificar questões como fáceis, médias ou difíceis.</div>'
             : `<div class="hard-modules-grid">${diffMetrics.hardestModules
                 .slice(0, 8)
                 .map(

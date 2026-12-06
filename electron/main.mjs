@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, Menu, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -13,7 +13,6 @@ app.setName('Cronograma ANPEC');
 
 const sessionToken = crypto.randomBytes(32).toString('hex');
 let mainWindow = null;
-let timerWidgetWindow = null;
 let serverHandle = null;
 let localApiHandle = null;
 let webRequestHookRegistered = false;
@@ -41,24 +40,12 @@ if (!gotLock) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-    } else if (timerWidgetWindow && !timerWidgetWindow.isDestroyed()) {
-      timerWidgetWindow.focus();
     }
   });
 
   app.whenReady().then(async () => {
     buildAppMenu();
     await createWindow();
-
-    try {
-      globalShortcut.register('CommandOrControl+Shift+T', () => {
-        openTimerWidgetWindow({ initialHash: '#interrupt' }).catch((err) => {
-          console.error('[Pauta] Falha ao acionar atalho do widget:', err);
-        });
-      });
-    } catch {
-      // ignore global shortcut registration conflicts
-    }
 
     app.on('activate', async () => {
       await focusOrCreateMainWindow();
@@ -113,15 +100,6 @@ function buildAppMenu() {
     {
       label: 'Janela',
       submenu: [
-        {
-          label: 'Widget do Cronômetro',
-          accelerator: 'CmdOrCtrl+Shift+T',
-          click: () => {
-            openTimerWidgetWindow().catch((err) => {
-              console.error('[Pauta] Falha ao abrir widget:', err);
-            });
-          },
-        },
         {
           label: 'API Local (porta 8080)...',
           click: () => {
@@ -268,107 +246,9 @@ async function focusOrCreateMainWindow() {
   mainWindow.focus();
 }
 
-function resizeWidgetWindow(width, height) {
-  if (!timerWidgetWindow || timerWidgetWindow.isDestroyed()) return;
-  const bounds = timerWidgetWindow.getBounds();
-  if (bounds.width === width && bounds.height === height) return;
-  const rightEdge = bounds.x + bounds.width;
-  const nextX = Math.max(0, rightEdge - width);
-  timerWidgetWindow.setResizable(true);
-  timerWidgetWindow.setBounds({ x: nextX, y: bounds.y, width, height }, true);
-  timerWidgetWindow.setResizable(false);
-}
-
-async function openTimerWidgetWindow({ initialHash = '' } = {}) {
-  const localOrigin = await ensureServerRunning();
-  const wantExpanded = initialHash === '#expanded' || initialHash === '#interrupt';
-  const width = wantExpanded ? 368 : 316;
-  const height = wantExpanded ? 496 : 176;
-
-  if (timerWidgetWindow && !timerWidgetWindow.isDestroyed()) {
-    if (timerWidgetWindow.isMinimized()) timerWidgetWindow.restore();
-    if (initialHash) {
-      resizeWidgetWindow(width, height);
-      await timerWidgetWindow.loadURL(`${localOrigin}/timer-widget.html${initialHash}`);
-    }
-    timerWidgetWindow.show();
-    timerWidgetWindow.focus();
-    return;
-  }
-
-  const workArea = screen.getPrimaryDisplay().workArea;
-  const x = Math.round(workArea.x + workArea.width - width - 20);
-  const y = Math.round(workArea.y + 20);
-
-  timerWidgetWindow = new BrowserWindow({
-    width,
-    height,
-    x,
-    y,
-    frame: false,
-    resizable: false,
-    minimizable: true,
-    maximizable: false,
-    fullscreenable: false,
-    alwaysOnTop: true,
-    backgroundColor: '#111827',
-    title: 'Cronômetro ANPEC',
-    show: false,
-    icon: path.join(__dirname, '..', 'public', 'assets', 'app-icon.png'),
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-
-  timerWidgetWindow.setAlwaysOnTop(true, 'floating');
-  if (process.platform === 'darwin') {
-    timerWidgetWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  }
-
-  registerSessionTokenHook(timerWidgetWindow.webContents.session, localOrigin);
-  attachOriginNavigationLock(timerWidgetWindow.webContents, localOrigin);
-
-  timerWidgetWindow.webContents.on('did-navigate-in-page', (_event, url) => {
-    try {
-      const parsed = new URL(url);
-      if (parsed.origin === localOrigin && parsed.pathname === '/timer-widget.html') {
-        const exp = parsed.hash === '#expanded' || parsed.hash === '#interrupt';
-        resizeWidgetWindow(exp ? 368 : 316, exp ? 496 : 176);
-      }
-    } catch {
-      // ignore invalid URLs
-    }
-  });
-
-  timerWidgetWindow.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const parsed = new URL(url);
-      if (parsed.origin === localOrigin && parsed.pathname === '/') {
-        focusOrCreateMainWindow().catch((err) => {
-          console.error('[Pauta] Falha ao restaurar janela principal:', err);
-        });
-      }
-    } catch {
-      // ignore invalid URLs
-    }
-    return { action: 'deny' };
-  });
-
-  timerWidgetWindow.once('ready-to-show', () => {
-    timerWidgetWindow?.show();
-  });
-
-  timerWidgetWindow.on('closed', () => {
-    timerWidgetWindow = null;
-  });
-
-  await timerWidgetWindow.loadURL(`${localOrigin}/timer-widget.html${initialHash}`);
-}
-
 async function createWindow() {
   const localOrigin = await ensureServerRunning();
+  const isMac = process.platform === 'darwin';
 
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -376,7 +256,13 @@ async function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'Cronograma ANPEC',
-    backgroundColor: '#F7F8FA',
+    backgroundColor: '#F5F5F7',
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 16, y: 17 },
+        }
+      : {}),
     show: false,
     icon: path.join(__dirname, '..', 'public', 'assets', 'app-icon.png'),
     webPreferences: {
@@ -396,12 +282,6 @@ async function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
-      if (parsed.origin === localOrigin && parsed.pathname === '/timer-widget.html') {
-        openTimerWidgetWindow({ initialHash: parsed.hash }).catch((err) => {
-          console.error('[Pauta] Falha ao abrir widget:', err);
-        });
-        return { action: 'deny' };
-      }
       if (
         (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
         parsed.origin !== localOrigin
@@ -425,10 +305,6 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();
   }
-});
-
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll();
 });
 
 app.on('before-quit', () => {

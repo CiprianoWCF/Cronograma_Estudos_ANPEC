@@ -144,17 +144,6 @@ const timerCtrl = createTimerController({
       commitChange(true);
     }
   },
-  onSaveQuestionLogs: (entries) => {
-    if (!Array.isArray(entries) || entries.length === 0) return;
-    if (!Array.isArray(appState.questionLogs)) appState.questionLogs = [];
-    appState.questionLogs.push(...entries);
-    commitChange(true);
-    showToast(
-      entries.length === 1
-        ? '1 questão salva no Painel.'
-        : `${entries.length} questões salvas no Painel.`,
-    );
-  },
   onNotify: showToast,
 });
 
@@ -167,8 +156,8 @@ const questionsCtrl = createQuestionsController({
     commitChange(true);
     showToast(
       entries.length === 1
-        ? '1 questão registrada.'
-        : `${entries.length} questões registradas.`,
+        ? '1 questão adicionada.'
+        : `${entries.length} questões adicionadas.`,
     );
   },
   onUpdateQuestionDifficulty: (logId, nextDifficulty) => {
@@ -182,11 +171,7 @@ const questionsCtrl = createQuestionsController({
     if (!Array.isArray(appState.questionLogs)) return;
     appState.questionLogs = appState.questionLogs.filter((q) => q.id !== logId);
     commitChange(true);
-    showToast('Registro de questão removido.');
-  },
-  onLaunchWidgetSession: (sessionConfig) => {
-    timerCtrl.startQuestionSession(sessionConfig);
-    showToast('Sessão enviada para o Widget Flutuante.');
+    showToast('Registro removido.');
   },
   onNotify: showToast,
 });
@@ -589,12 +574,6 @@ document.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (blockModalCtrl.isOpen() || (exportModal && !exportModal.hidden)) return;
 
-  if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'T' || e.key === 't')) {
-    e.preventDefault();
-    timerCtrl.interruptForDifficultyRating();
-    return;
-  }
-
   if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     newBlockBtn.click();
@@ -639,6 +618,11 @@ function connectStateEvents() {
 
 // Boot
 async function init() {
+  const isElectron = /Electron/i.test(navigator.userAgent || '');
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent || '');
+  if (isElectron && isMac) {
+    document.body.classList.add('is-macos-electron');
+  }
   try {
     appState = await loadState();
     renderAll();

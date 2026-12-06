@@ -9,12 +9,12 @@ import {
 } from './anpec-catalog.js';
 
 export const COLOR_PALETTE = {
-  cobalt: { label: 'Cobalto', color: '#1D4ED8', tint: '#EFF4FF', border: 'rgba(29, 78, 216, 0.28)' },
-  emerald: { label: 'Esmeralda', color: '#0F766E', tint: '#ECFAF7', border: 'rgba(15, 118, 110, 0.28)' },
-  plum: { label: 'Ameixa', color: '#7E22CE', tint: '#F6EEFF', border: 'rgba(126, 34, 206, 0.28)' },
-  amber: { label: 'Âmbar', color: '#B45309', tint: '#FEF6E7', border: 'rgba(180, 83, 9, 0.28)' },
-  crimson: { label: 'Carmim', color: '#BE123C', tint: '#FFF0F3', border: 'rgba(190, 18, 60, 0.28)' },
-  petrol: { label: 'Petróleo', color: '#0369A1', tint: '#EDF8FF', border: 'rgba(3, 105, 161, 0.28)' },
+  cobalt: { label: 'Azul', color: '#0088FF', tint: 'rgba(0, 136, 255, 0.10)', border: 'rgba(0, 136, 255, 0.28)' },
+  emerald: { label: 'Verde', color: '#26BF4D', tint: 'rgba(52, 199, 89, 0.11)', border: 'rgba(38, 191, 77, 0.30)' },
+  plum: { label: 'Índigo', color: '#6155F5', tint: 'rgba(97, 85, 245, 0.10)', border: 'rgba(97, 85, 245, 0.28)' },
+  amber: { label: 'Laranja', color: '#FF8D28', tint: 'rgba(255, 141, 40, 0.12)', border: 'rgba(255, 141, 40, 0.32)' },
+  crimson: { label: 'Vermelho', color: '#FF383C', tint: 'rgba(255, 56, 60, 0.10)', border: 'rgba(255, 56, 60, 0.28)' },
+  petrol: { label: 'Turquesa', color: '#00B3BF', tint: 'rgba(0, 195, 208, 0.11)', border: 'rgba(0, 179, 191, 0.30)' },
 };
 
 export const WEEKDAY_SHORT = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];

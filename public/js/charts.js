@@ -33,7 +33,7 @@ export function renderTimePieChartMarkup(timeData) {
 
   let shapesHtml = '';
   if (totalMinutes <= 0 || activeSlices.length === 0) {
-    shapesHtml = `<circle cx="${cx}" cy="${cy}" r="${(rOuter + rInner) / 2}" fill="none" stroke="#EEF1F5" stroke-width="${rOuter - rInner}" />`;
+    shapesHtml = `<circle cx="${cx}" cy="${cy}" r="${(rOuter + rInner) / 2}" fill="none" stroke="rgba(0, 0, 0, 0.06)" stroke-width="${rOuter - rInner}" />`;
   } else if (activeSlices.length === 1) {
     const only = activeSlices[0];
     shapesHtml = `
@@ -118,13 +118,13 @@ export function renderDisciplineProgressSvg(byDiscipline) {
       <g transform="translate(0, ${y})">
         <rect x="0" y="9" width="8" height="22" rx="2" fill="${sw.color}" />
         <text x="14" y="24" class="svg-label-strong">${escapeHtml(disc.name)}</text>
-        <rect x="${labelW}" y="7" width="${barW}" height="10" rx="5" fill="#EEF1F5" />
+        <rect x="${labelW}" y="7" width="${barW}" height="10" rx="5" fill="rgba(0, 0, 0, 0.06)" />
         <rect x="${labelW}" y="7" width="${Math.max(apPct > 0 ? 4 : 0, (barW * apPct) / 100).toFixed(1)}" height="10" rx="5" fill="${sw.color}">
           <title>${escapeHtml(disc.name)} — Aprendendo: ${apPct}%</title>
         </rect>
         <text x="${labelW + barW + 8}" y="15" class="svg-value">${apPct}% Ap.</text>
 
-        <rect x="${labelW}" y="22" width="${barW}" height="10" rx="5" fill="#EEF1F5" />
+        <rect x="${labelW}" y="22" width="${barW}" height="10" rx="5" fill="rgba(0, 0, 0, 0.06)" />
         <rect x="${labelW}" y="22" width="${Math.max(prPct > 0 ? 4 : 0, (barW * prPct) / 100).toFixed(1)}" height="10" rx="5" fill="${sw.color}" fill-opacity="0.52">
           <title>${escapeHtml(disc.name)} — Praticando: ${prPct}%</title>
         </rect>
@@ -137,9 +137,9 @@ export function renderDisciplineProgressSvg(byDiscipline) {
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Progresso por matéria em Aprendendo e Praticando">
       ${rowsHtml}
       <g transform="translate(${labelW}, ${height - 10})">
-        <rect x="0" y="-8" width="10" height="8" rx="2" fill="#1D4ED8" />
+        <rect x="0" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" />
         <text x="15" y="-1" class="svg-legend-text">Aprendendo (atividades)</text>
-        <rect x="155" y="-8" width="10" height="8" rx="2" fill="#1D4ED8" fill-opacity="0.52" />
+        <rect x="155" y="-8" width="10" height="8" rx="2.5" fill="#0088FF" fill-opacity="0.48" />
         <text x="170" y="-1" class="svg-legend-text">Praticando (questões)</text>
       </g>
     </svg>
@@ -181,7 +181,7 @@ export function renderPriorityBreakdownMarkup(aprendendo, praticando) {
   return `
     <div class="prio-two-col">
       ${renderCol('Aprendendo — Tópicos por prioridade', aprendendo, 'ativ.', 'var(--accent)')}
-      ${renderCol('Praticando — Listas por prioridade', praticando, 'quest.', '#0F766E')}
+      ${renderCol('Praticando — Listas por prioridade', praticando, 'quest.', 'var(--apple-teal)')}
     </div>
   `;
 }
@@ -211,7 +211,7 @@ export function renderEvolutionSvg(evolutionData, { phase = 'aprendendo', mode =
     const val = Math.round((maxVal * t) / ticks);
     const y = yAt(val);
     gridHtml += `
-      <line x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" stroke="#E3E7EF" stroke-width="1" />
+      <line x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" stroke="rgba(0, 0, 0, 0.07)" stroke-width="1" />
       <text x="${padLeft - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" class="svg-axis-text">${val}</text>
     `;
   }
@@ -248,7 +248,7 @@ export function renderEvolutionSvg(evolutionData, { phase = 'aprendendo', mode =
   const totalDotsHtml = series.total
     .map(
       (v, i) => `
-        <circle cx="${xAt(i).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="3.6" fill="#161B26" stroke="#FFFFFF" stroke-width="1.2">
+        <circle cx="${xAt(i).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="3.6" fill="#1A1A1A" stroke="#FFFFFF" stroke-width="1.4">
           <title>Total (${evolutionData.labels[i]}): ${v}</title>
         </circle>
       `
@@ -261,8 +261,8 @@ export function renderEvolutionSvg(evolutionData, { phase = 'aprendendo', mode =
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Gráfico de evolução semanal de ${unitLabel}">
       ${gridHtml}
       ${xLabelsHtml}
-      <path d="${areaPath}" fill="rgba(22, 27, 38, 0.045)" />
-      <polyline fill="none" stroke="#161B26" stroke-width="2.4" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round" points="${totalPts.join(' ')}" />
+      <path d="${areaPath}" fill="rgba(0, 136, 255, 0.05)" />
+      <polyline fill="none" stroke="#1A1A1A" stroke-width="2.2" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round" points="${totalPts.join(' ')}" />
       ${discLinesHtml}
       ${totalDotsHtml}
     </svg>

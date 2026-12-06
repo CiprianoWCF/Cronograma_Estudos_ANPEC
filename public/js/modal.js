@@ -77,7 +77,7 @@ export function createBlockModalController(deps) {
     const s = Number(startSelect.value);
     const e = Number(endSelect.value);
     const mins = Math.max(15, (e - s) * 15);
-    durationHint.textContent = `${slotToTime(s)} às ${e === 96 ? '24:00' : slotToTime(e)} — ${formatMinutes(mins)}`;
+    durationHint.textContent = `${slotToTime(s)}–${e === 96 ? '24:00' : slotToTime(e)} · ${formatMinutes(mins)}`;
   }
 
   function setKind(kind) {

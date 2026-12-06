@@ -5,7 +5,7 @@
 ![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows-0F172A)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-Aplicativo desktop local (**macOS** e **Windows**) para planejamento de estudos voltado ao exame da **ANPEC**, com grade semanal em blocos de 15 minutos, catálogo oficial de disciplinas e módulos, widget flutuante de cronômetro, acompanhamento de questões por dificuldade, painel analítico com exportação em PDF/PNG e API HTTP local para automação segura.
+Aplicativo desktop local (**macOS** e **Windows**) para planejamento de estudos voltado ao exame da **ANPEC**, com visual inspirado no **macOS 27 (Liquid Glass)**, grade semanal em blocos de 15 minutos, catálogo oficial de disciplinas e módulos, cronômetro integrado, banco de questões paginado de 10 em 10 por dificuldade, painel analítico com exportação em PDF/PNG e API HTTP local para automação segura.
 
 ---
 
@@ -13,8 +13,8 @@ Aplicativo desktop local (**macOS** e **Windows**) para planejamento de estudos 
 
 - **Grade Semanal (blocos de 15 min):** planejamento visual de blocos de estudo e rotina pessoal com arrastar/soltar, metas semanais por disciplina e cópia da semana anterior.
 - **Catálogo Oficial ANPEC:** acompanhamento completo de **Matemática**, **Estatística**, **Microeconomia** e **Macroeconomia**, com tópicos, listas (`L1`/`L2`), prioridades (*Extensivo* / *Intensivo*) e marcação de revisão.
-- **Widget Flutuante (*Always-on-Top*):** cronômetro compacto sobre outros apps com modo expandido, integrado ao catálogo e acionável pelo atalho `Shift + T` (ou `Cmd/Ctrl + Shift + T` no desktop) para registrar a dificuldade das questões resolvidas.
-- **Aba de Questões & Painel Analítico:** histórico pesquisável de questões (`AAAA/Qn`) classificadas em *Fácil*, *Média* e *Difícil*, mapa de dificuldade por módulo/disciplina, curva de evolução e exportação de relatório em **PDF** e **PNG**.
+- **Cronômetro Integrado:** modo livre e Pomodoro (25/50 min) na barra inferior em estilo *Liquid Glass*, vinculado diretamente aos blocos da grade semanal.
+- **Aba de Questões & Painel Analítico:** histórico pesquisável de questões (`AAAA/Qn`) paginado em blocos de 10 em 10, classificadas em *Fácil*, *Média* e *Difícil*, mapa de dificuldade por módulo/disciplina, curva de evolução e exportação de relatório em **PDF** e **PNG**.
 - **100% Offline & Privado:** sem nuvem, sem login e sem telemetria. Todos os dados ficam gravados localmente no computador.
 - **API HTTP Local (porta `8080`):** permite que assistentes e scripts locais ou via **Tailscale** leiam e atualizem o cronograma com validação estrita, escrita atômica e atualização da interface em tempo real.
 
@@ -28,8 +28,8 @@ pauta-agenda/
 │   ├── main.mjs          # Processo principal Electron, janelas, atalhos e menu
 │   └── local-api.mjs     # Servidor HTTP local (porta 8080, Bearer auth, Tailscale)
 ├── public/
-│   ├── index.html        # Interface principal (Grade, Disciplinas, Questões, Painel)
-│   ├── timer-widget.html # Janela flutuante do cronômetro
+│   ├── index.html        # Interface principal (macOS 27 Liquid Glass)
+│   ├── styles.css        # Design system macOS 27 (SF Pro, Liquid Glass, tokens)
 │   └── js/               # Módulos ES (estado, catálogo ANPEC, gráficos, SSE)
 ├── server.mjs            # Servidor interno da UI, persistência atômica e canal SSE
 ├── package.json          # Scripts e configuração do electron-builder
