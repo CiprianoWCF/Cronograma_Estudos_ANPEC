@@ -5,29 +5,36 @@ import { renderWeeklyGrid } from './grid.js';
 import { createBlockModalController } from './modal.js';
 import { initMacosPopups } from './macos-popup.js';
 import { createQuestionsController } from './questions.js';
+import { createReviewsController } from './reviews.js';
 import { exportReportPdf, exportReportPng } from './report-export.js';
 import {
   ANPEC_DISCIPLINES,
   addDays,
   computeAnpecMetrics,
   computeEvolutionSeries,
+  computeFsrsQueue,
   computeStudyTimeSlices,
   computeWeekSummary,
   createId,
+  ensureItemFsrsOnProgress,
   escapeHtml,
   formatMinutes,
   formatWeekRange,
   getBlockPlannedMinutes,
   getItemProgress,
   getItemRef,
+  getReviewScheduleSettings,
   getSwatch,
   getWeekDays,
   getWeekStart,
   parseLocalDate,
   recordProgressDelta,
+  reviewItemWithFsrs,
   setItemProgressField,
+  syncWeeklyReviewBlock,
   toISODate,
 } from './state.js';
+import { formatIntervalLabel } from './fsrs.js';
 import { createTimerController } from './timer.js';
 
 let appState = null;
@@ -43,8 +50,10 @@ const viewPanes = {
   grid: document.getElementById('view-grid'),
   disciplines: document.getElementById('view-disciplines'),
   questions: document.getElementById('view-questions'),
+  reviews: document.getElementById('view-reviews'),
   analytics: document.getElementById('view-analytics'),
 };
+const navReviewsBadge = document.getElementById('nav-reviews-badge');
 
 const gridContainer = document.getElementById('grid-container');
 const analyticsContent = document.getElementById('analytics-content');
@@ -109,13 +118,20 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
     nextDone = prog.isDone ? 0 : ref.item.totalCount;
     setItemProgressField(appState, itemId, { doneCount: nextDone });
   } else if (action === 'review') {
+    const nextNeedsReview = !prog.needsReview;
     setItemProgressField(appState, itemId, {
-      needsReview: !prog.needsReview,
+      needsReview: nextNeedsReview,
     });
+    if (nextNeedsReview) {
+      ensureItemFsrsOnProgress(appState, itemId, { dueImmediately: true });
+    }
   }
 
   if (nextDone !== prevDone) {
     recordProgressDelta(appState, ref.item, nextDone - prevDone);
+    if (nextDone >= ref.item.totalCount) {
+      ensureItemFsrsOnProgress(appState, itemId);
+    }
   }
 
   if (skipRender) {
@@ -177,6 +193,47 @@ const questionsCtrl = createQuestionsController({
   onNotify: showToast,
 });
 
+const reviewsCtrl = createReviewsController({
+  getState: () => appState,
+  onRateReview: (itemId, rating) => {
+    const updated = reviewItemWithFsrs(appState, itemId, rating);
+    if (!updated) return;
+    syncWeeklyReviewBlock(appState, currentWeekStart);
+    commitChange(true);
+    showToast(`Revisão registrada · próxima em ${formatIntervalLabel(updated.intervalDays)}.`);
+  },
+  onUpdateReviewSchedule: (patch) => {
+    const current = getReviewScheduleSettings(appState);
+    if (!appState.settings) appState.settings = {};
+    appState.settings.reviewSchedule = { ...current, ...patch };
+    if (patch.enabled === false) {
+      // Keep user-edited blocks; remove untouched auto review blocks if disabled
+      appState.blocks = appState.blocks.filter((b) => !(b.isReviewBlock && !b.userAdjusted));
+    } else {
+      syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: Boolean(patch.enabled) });
+    }
+    commitChange(true);
+    showToast('Configuração de revisões FSRS atualizada.');
+  },
+  onForceSyncReviewBlock: () => {
+    if (!appState.settings) appState.settings = {};
+    const sched = getReviewScheduleSettings(appState);
+    if (!sched.enabled) {
+      appState.settings.reviewSchedule = { ...sched, enabled: true };
+    }
+    syncWeeklyReviewBlock(appState, currentWeekStart, { forceRecreate: true });
+    commitChange(true);
+    showToast('Bloco semanal de revisão atualizado na grade.');
+  },
+  onOpenGrid: () => {
+    setActiveView('grid');
+  },
+  onGoToContent: (discId, modId) => {
+    setActiveView('disciplines');
+    disciplinesCtrl.setDisciplineAndModule(discId, modId);
+  },
+});
+
 const blockModalCtrl = createBlockModalController({
   getState: () => appState,
   getWeekStart: () => currentWeekStart,
@@ -184,7 +241,13 @@ const blockModalCtrl = createBlockModalController({
   onSaveBlock: (payload, isEdit) => {
     if (isEdit) {
       const idx = appState.blocks.findIndex((b) => b.id === payload.id);
-      if (idx !== -1) appState.blocks[idx] = payload;
+      if (idx !== -1) {
+        const prev = appState.blocks[idx];
+        appState.blocks[idx] = {
+          ...payload,
+          ...(prev.isReviewBlock ? { isReviewBlock: true, userAdjusted: true } : {}),
+        };
+      }
     } else {
       appState.blocks.push(payload);
     }
@@ -192,6 +255,17 @@ const blockModalCtrl = createBlockModalController({
     showToast(isEdit ? 'Bloco atualizado.' : 'Bloco adicionado à grade.');
   },
   onDeleteBlock: (blockId) => {
+    const target = appState.blocks.find((b) => b.id === blockId);
+    if (target?.isReviewBlock) {
+      const weekIso = toISODate(getWeekStart(parseLocalDate(target.date)));
+      if (!appState.settings) appState.settings = {};
+      if (!Array.isArray(appState.settings.dismissedReviewWeeks)) {
+        appState.settings.dismissedReviewWeeks = [];
+      }
+      if (!appState.settings.dismissedReviewWeeks.includes(weekIso)) {
+        appState.settings.dismissedReviewWeeks.push(weekIso);
+      }
+    }
     appState.blocks = appState.blocks.filter((b) => b.id !== blockId);
     commitChange(true);
     showToast('Bloco excluído.');
@@ -263,8 +337,17 @@ function renderSidebar() {
 }
 
 function renderAll() {
+  if (appState && syncWeeklyReviewBlock(appState, currentWeekStart)) {
+    scheduleSave(appState, false);
+  }
   weekRangeLabel.textContent = formatWeekRange(currentWeekStart);
   renderSidebar();
+
+  if (navReviewsBadge && appState) {
+    const dueCount = computeFsrsQueue(appState, { phase: 'all' }).dueCount;
+    navReviewsBadge.textContent = String(dueCount);
+    navReviewsBadge.hidden = dueCount <= 0;
+  }
 
   if (activeView === 'grid') {
     renderWeeklyGrid(gridContainer, {
@@ -283,6 +366,9 @@ function renderAll() {
         block.date = newDate;
         block.startSlot = newStartSlot;
         block.endSlot = newEndSlot;
+        if (block.isReviewBlock) {
+          block.userAdjusted = true;
+        }
         commitChange(true);
       },
       onStartTimerForBlock: (blockId) => {
@@ -291,11 +377,16 @@ function renderAll() {
       onItemAction: (itemId, action) => {
         handleItemAction(itemId, action, { skipRender: true });
       },
+      onOpenReviews: () => {
+        setActiveView('reviews');
+      },
     });
   } else if (activeView === 'disciplines') {
     disciplinesCtrl.render();
   } else if (activeView === 'questions') {
     questionsCtrl.render();
+  } else if (activeView === 'reviews') {
+    reviewsCtrl.render();
   } else if (activeView === 'analytics') {
     renderAnalyticsView(analyticsContent, analyticsWeekBadge, appState, currentWeekStart, {
       onChangeStrategy: (strategy) => {

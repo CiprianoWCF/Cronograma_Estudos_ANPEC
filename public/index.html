@@ -38,6 +38,10 @@
             <button type="button" class="view-tab is-active" data-view="grid">Grade semanal</button>
             <button type="button" class="view-tab" data-view="disciplines">Conteúdo</button>
             <button type="button" class="view-tab" data-view="questions">Questões</button>
+            <button type="button" class="view-tab" data-view="reviews">
+              Revisões
+              <span id="nav-reviews-badge" class="nav-tab-badge tabular" hidden>0</span>
+            </button>
             <button type="button" class="view-tab" data-view="analytics">Painel</button>
           </nav>
         </div>
@@ -172,6 +176,19 @@
                 </div>
               </div>
               <div id="questions-content" class="questions-content"></div>
+            </div>
+          </section>
+
+          <!-- View 3.5: Spaced Repetition Reviews (FSRS) -->
+          <section id="view-reviews" class="view-pane" hidden aria-label="Revisões FSRS">
+            <div class="pane-scroll">
+              <div class="pane-header">
+                <div>
+                  <h1 class="pane-title">Revisões</h1>
+                  <p class="pane-subtitle">Agendamento inteligente baseado no algoritmo FSRS do Anki para revisar cada assunto antes do esquecimento.</p>
+                </div>
+              </div>
+              <div id="reviews-content" class="reviews-content"></div>
             </div>
           </section>
 

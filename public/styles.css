@@ -290,8 +290,26 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
   white-space: nowrap;
+}
+
+.nav-tab-badge {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-capsule);
+  background: var(--apple-red);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .view-tab:hover {
@@ -1014,13 +1032,13 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 }
 
 .day-header-cell {
-  padding: 0 8px;
+  padding: 0 6px;
   height: 36px;
   border-right: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   overflow: hidden;
 }
@@ -1036,8 +1054,9 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .day-header-left {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .day-weekday {
@@ -1062,18 +1081,42 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .day-header-cell.is-today .day-date-num {
   background: var(--apple-red);
   color: #FFFFFF;
-  padding: 1px 7px;
+  padding: 1px 5px;
   border-radius: var(--radius-capsule);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
 }
 
+.day-header-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.day-review-badge {
+  border: 0;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #4B3FE0;
+  background: rgba(97, 85, 245, 0.14);
+  padding: 1.5px 5px;
+  border-radius: var(--radius-capsule);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.12s ease;
+}
+
+.day-review-badge:hover {
+  background: rgba(97, 85, 245, 0.22);
+}
+
 .day-study-badge {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   color: var(--ink-secondary);
   background: var(--bg-chrome);
-  padding: 1.5px 6px;
+  padding: 1.5px 5px;
   border-radius: var(--radius-capsule);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1298,6 +1341,21 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 .block-time {
   font-weight: 600;
   white-space: nowrap;
+}
+
+.block-review-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(97, 85, 245, 0.16);
+  color: #4B3FE0;
+  padding: 1px 5px;
+  border-radius: var(--radius-capsule);
+  flex-shrink: 0;
+}
+
+.time-block.is-review-block .block-title {
+  color: #362BB8;
 }
 
 .block-progress-pill {
@@ -3754,6 +3812,398 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .timer-bar .icon-btn {
   border-radius: var(--radius-capsule);
+}
+
+/* ==========================================================================
+   Revisões FSRS View (Apple macOS 27 Liquid Glass)
+   ========================================================================== */
+.reviews-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.is-accent-text {
+  color: var(--apple-blue-selected);
+}
+
+.fsrs-schedule-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fsrs-schedule-head,
+.fsrs-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fsrs-schedule-head h2,
+.fsrs-section-head h2 {
+  margin: 0;
+}
+
+.fsrs-schedule-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fsrs-schedule-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fsrs-due-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.fsrs-review-card {
+  background: rgba(0, 0, 0, 0.018);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.fsrs-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fsrs-card-identity {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fsrs-card-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.fsrs-disc-name {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.fsrs-sep {
+  color: var(--ink-muted);
+}
+
+.fsrs-item-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.fsrs-item-note {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.fsrs-card-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fsrs-due-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2.5px 9px;
+  border-radius: var(--radius-capsule);
+  white-space: nowrap;
+}
+
+.fsrs-due-badge.is-overdue {
+  background: rgba(255, 56, 60, 0.13);
+  color: var(--apple-red-ink);
+}
+
+.fsrs-due-badge.is-today {
+  background: rgba(0, 136, 255, 0.12);
+  color: var(--apple-blue-selected);
+}
+
+.fsrs-due-badge.is-upcoming {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--ink-secondary);
+}
+
+.fsrs-metrics-strip {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.fsrs-retention-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fsrs-metric-label {
+  color: var(--ink-secondary);
+}
+
+.fsrs-retention-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: var(--radius-capsule);
+  background: rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.fsrs-retention-fill {
+  height: 100%;
+  border-radius: var(--radius-capsule);
+}
+
+.fsrs-retention-fill.is-low {
+  background: var(--apple-red);
+}
+
+.fsrs-retention-fill.is-mid {
+  background: var(--apple-orange);
+}
+
+.fsrs-retention-fill.is-high {
+  background: var(--apple-green);
+}
+
+.fsrs-retention-val.is-low {
+  color: var(--apple-red-ink);
+}
+
+.fsrs-retention-val.is-mid {
+  color: var(--apple-orange-ink);
+}
+
+.fsrs-retention-val.is-high {
+  color: var(--apple-green-ink);
+}
+
+.fsrs-active-recall {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+}
+
+.fsrs-recall-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.fsrs-recall-chips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.fsrs-recall-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-capsule);
+}
+
+.fsrs-recall-chip.is-dificil {
+  background: rgba(255, 56, 60, 0.12);
+  color: var(--apple-red-ink);
+}
+
+.fsrs-recall-chip.is-media {
+  background: rgba(255, 141, 40, 0.14);
+  color: var(--apple-orange-ink);
+}
+
+.fsrs-rating-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fsrs-rate-btn {
+  border: 0;
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: #FFFFFF;
+  box-shadow: var(--glass-shadow);
+  transition: background 0.12s ease, box-shadow 0.12s ease, transform 0.08s ease;
+}
+
+.fsrs-rate-btn:active {
+  transform: scale(0.985);
+}
+
+.fsrs-rate-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.fsrs-rate-interval {
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.fsrs-rate-btn.is-again {
+  color: var(--apple-red-ink);
+  background: rgba(255, 56, 60, 0.08);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 56, 60, 0.25);
+}
+
+.fsrs-rate-btn.is-again:hover {
+  background: rgba(255, 56, 60, 0.15);
+}
+
+.fsrs-rate-btn.is-hard {
+  color: var(--apple-orange-ink);
+  background: rgba(255, 141, 40, 0.09);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 141, 40, 0.28);
+}
+
+.fsrs-rate-btn.is-hard:hover {
+  background: rgba(255, 141, 40, 0.16);
+}
+
+.fsrs-rate-btn.is-good {
+  color: var(--apple-blue-selected);
+  background: rgba(0, 136, 255, 0.10);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 136, 255, 0.28);
+}
+
+.fsrs-rate-btn.is-good:hover {
+  background: rgba(0, 136, 255, 0.17);
+}
+
+.fsrs-rate-btn.is-easy {
+  color: var(--apple-green-ink);
+  background: rgba(52, 199, 89, 0.10);
+  box-shadow: inset 0 0 0 0.5px rgba(52, 199, 89, 0.28);
+}
+
+.fsrs-rate-btn.is-easy:hover {
+  background: rgba(52, 199, 89, 0.18);
+}
+
+.fsrs-upcoming-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.fsrs-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fsrs-day-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fsrs-day-group-date {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.fsrs-upcoming-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.fsrs-upcoming-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-top: 1px solid rgba(0, 0, 0, 0.055);
+}
+
+.fsrs-upcoming-row:first-child {
+  border-top: 0;
+}
+
+.fsrs-upcoming-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.fsrs-upcoming-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.fsrs-upcoming-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.fsrs-early-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  border-radius: var(--radius-capsule);
+}
+
+@media (max-width: 900px) {
+  .fsrs-schedule-controls,
+  .fsrs-rating-bar {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 /* ==========================================================================

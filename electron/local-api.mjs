@@ -9,6 +9,13 @@ import {
   getItemRef,
   getModuleById,
 } from '../public/js/anpec-catalog.js';
+import {
+  FSRS_RATINGS,
+  applyFsrsReview,
+  createInitialFsrsCard,
+  normalizeFsrsRating,
+} from '../public/js/fsrs.js';
+import { computeFsrsQueue, getReviewScheduleSettings } from '../public/js/state.js';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -919,10 +926,96 @@ export async function startLocalApi({
             recordProgressDeltaLocal(draft, itemRef, delta);
           }
 
+          const { retention } = getReviewScheduleSettings(draft);
+          const todayIso = getLocalTodayIso();
+          if (body.needsReview === true) {
+            next.srs =
+              isPlainObject(next.srs) && next.srs.dueDate
+                ? { ...next.srs, dueDate: todayIso }
+                : createInitialFsrsCard({ todayIso, retention, initialRating: FSRS_RATINGS.HARD, dueImmediately: true });
+          } else if (nextDone >= itemRef.item.totalCount && !isPlainObject(next.srs)) {
+            next.srs = createInitialFsrsCard({ todayIso, retention, initialRating: FSRS_RATINGS.GOOD });
+          }
+
           return { result: { key, progress: next } };
         });
         onMutated();
         reply(200, updatedProgress);
+        return;
+      }
+
+      if (pathname === '/reviews') {
+        if (req.method !== 'GET') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const parsedUrl = new URL(req.url || '/reviews', 'http://127.0.0.1');
+        const phaseParam = parsedUrl.searchParams.get('phase') || 'all';
+        const phase = phaseParam === 'aprendendo' || phaseParam === 'praticando' ? phaseParam : 'all';
+        const state = store.readState();
+        const queue = computeFsrsQueue(state, { phase });
+        const serializeItem = (e) => ({
+          key: e.item.id,
+          title: e.item.title,
+          disciplineId: e.disc.id,
+          moduleId: e.mod.id,
+          phase: e.item.phase,
+          priority: e.priority,
+          dueDate: e.dueDate,
+          daysUntilDue: e.daysUntilDue,
+          retrievabilityPct: e.retrievabilityPct,
+          srs: e.srs,
+        });
+        reply(200, {
+          todayIso: queue.todayIso,
+          retention: queue.retention,
+          dueCount: queue.dueCount,
+          totalScheduled: queue.totalScheduled,
+          avgRetentionPct: queue.avgRetentionPct,
+          overdue: queue.overdue.map(serializeItem),
+          today: queue.today.map(serializeItem),
+          upcoming7: queue.upcoming7.map(serializeItem),
+        });
+        return;
+      }
+
+      if (pathname.startsWith('/reviews/')) {
+        if (req.method !== 'POST') {
+          reply(405, { ok: false, error: 'Método não permitido.' });
+          return;
+        }
+        const key = pathname.slice('/reviews/'.length);
+        const itemRef = getItemRef(key);
+        if (!key || !itemRef) {
+          throw new ApiError(400, `Chave "${key}" não existe no currículo ANPEC.`);
+        }
+        const body = await readJsonBody(req);
+        if (!isPlainObject(body)) {
+          throw new ApiError(400, 'O corpo para /reviews/:key deve ser um objeto JSON.');
+        }
+        const rating = normalizeFsrsRating(body.rating);
+        if (!rating) {
+          throw new ApiError(400, 'Campo "rating" inválido. Use 1 (again), 2 (hard), 3 (good) ou 4 (easy).');
+        }
+        const { result: reviewed } = await store.mutateState((draft) => {
+          if (!isPlainObject(draft.progress)) draft.progress = {};
+          const existing = isPlainObject(draft.progress[key]) ? draft.progress[key] : {};
+          const { retention } = getReviewScheduleSettings(draft);
+          const todayIso = getLocalTodayIso();
+          const updated = applyFsrsReview(isPlainObject(existing.srs) ? existing.srs : null, rating, {
+            todayIso,
+            retention,
+          });
+          const { intervalDays, ...persistedSrs } = updated;
+          draft.progress[key] = {
+            ...existing,
+            srs: persistedSrs,
+            needsReview: rating === FSRS_RATINGS.AGAIN,
+          };
+          return { result: { key, srs: persistedSrs, intervalDays } };
+        });
+        onMutated();
+        reply(200, reviewed);
         return;
       }
 

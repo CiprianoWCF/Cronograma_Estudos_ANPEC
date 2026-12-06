@@ -1,4 +1,5 @@
 import {
+  computeFsrsQueue,
   escapeHtml,
   formatMinutes,
   getBlockPlannedMinutes,
@@ -312,6 +313,7 @@ export function renderWeeklyGrid(container, ctx) {
     onUpdateBlockTiming,
     onStartTimerForBlock,
     onItemAction,
+    onOpenReviews,
   } = ctx;
   const rawStart = Math.trunc(Number(state.settings?.startHour ?? 6));
   const rawEnd = Math.trunc(Number(state.settings?.endHour ?? 23));
@@ -326,13 +328,23 @@ export function renderWeeklyGrid(container, ctx) {
   const now = new Date();
   const nowSlotFloat = (now.getHours() * 60 + now.getMinutes()) / 15;
 
+  const fsrsQueue = computeFsrsQueue(state, { phase: 'all', todayIso });
+
   // Build Header
   const headerCellsHtml = days
     .map((day) => {
       const dayStudyMins = state.blocks
         .filter((b) => b.date === day.iso && b.kind === 'study')
         .reduce((acc, b) => acc + getBlockPlannedMinutes(b), 0);
-      const studyLabel = dayStudyMins > 0 ? `${(dayStudyMins / 60).toFixed(dayStudyMins % 60 === 0 ? 0 : 1)}h estudo` : '';
+      const studyLabel = dayStudyMins > 0 ? `${(dayStudyMins / 60).toFixed(dayStudyMins % 60 === 0 ? 0 : 1)}h` : '';
+      const dayReviews = fsrsQueue.byDate.get(day.iso) || [];
+      const reviewTooltip =
+        dayReviews.length > 0
+          ? `Revisões FSRS (${dayReviews.length}): ${dayReviews
+              .slice(0, 5)
+              .map((r) => `${r.disc.shortName} · ${r.item.title}`)
+              .join(' | ')}`
+          : '';
       const isToday = day.iso === todayIso;
       return `
         <div class="day-header-cell ${isToday ? 'is-today' : ''}">
@@ -340,7 +352,14 @@ export function renderWeeklyGrid(container, ctx) {
             <span class="day-weekday">${day.weekday}</span>
             <span class="day-date-num">${day.dayNum} ${day.monthShort}</span>
           </div>
-          ${studyLabel ? `<span class="day-study-badge">${studyLabel}</span>` : ''}
+          <div class="day-header-badges">
+            ${
+              dayReviews.length > 0
+                ? `<button type="button" class="day-review-badge tabular" data-open-reviews-date="${day.iso}" title="${escapeHtml(reviewTooltip)}">${dayReviews.length} rev.</button>`
+                : ''
+            }
+            ${studyLabel ? `<span class="day-study-badge">${studyLabel}</span>` : ''}
+          </div>
         </div>
       `;
     })
@@ -379,9 +398,10 @@ export function renderWeeklyGrid(container, ctx) {
           const leftPct = laneIndex * widthPct;
 
           const isPersonal = block.kind === 'personal';
+          const isReviewBlock = Boolean(block.isReviewBlock);
           const isSingleSlot = clampedEnd - clampedStart === 1;
           const isCompact = clampedEnd - clampedStart <= 2; // 30 min or less
-          const isDimmed = !blockMatchesFilter(block, filterDisciplineId);
+          const isDimmed = !isReviewBlock && !blockMatchesFilter(block, filterDisciplineId);
 
           let styleVars = '';
           let railHtml = '';
@@ -391,11 +411,15 @@ export function renderWeeklyGrid(container, ctx) {
             const entries = Array.isArray(block.entries) ? block.entries : [];
             const firstDisc = entries[0] ? getDisciplineById(entries[0].disciplineId) : null;
             const primarySwatch = getSwatch(firstDisc?.colorKey || 'cobalt');
-            styleVars = `--block-tint: ${primarySwatch.tint}; --block-border: ${primarySwatch.border};`;
+            styleVars = isReviewBlock
+              ? '--block-tint: rgba(97, 85, 245, 0.095); --block-border: rgba(97, 85, 245, 0.30);'
+              : `--block-tint: ${primarySwatch.tint}; --block-border: ${primarySwatch.border};`;
 
-            const colors = entries.length
-              ? entries.map((e) => getSwatch(getDisciplineById(e.disciplineId)?.colorKey || 'cobalt').color)
-              : [primarySwatch.color];
+            const colors = isReviewBlock
+              ? ['#6155F5']
+              : entries.length
+                ? entries.map((e) => getSwatch(getDisciplineById(e.disciplineId)?.colorKey || 'cobalt').color)
+                : [primarySwatch.color];
             railHtml = colors
               .map((color) => `<span class="block-rail-segment" style="background: ${color}"></span>`)
               .join('');
@@ -419,6 +443,8 @@ export function renderWeeklyGrid(container, ctx) {
                     .join('')}
                 </div>
               `;
+            } else if (!isCompact && isReviewBlock) {
+              entriesHtml = '<div class="block-personal-tag">Meio período reservado para revisões FSRS</div>';
             }
           } else {
             entriesHtml = !isCompact && block.category ? `<div class="block-personal-tag">${escapeHtml(block.category)}</div>` : '';
@@ -426,7 +452,11 @@ export function renderWeeklyGrid(container, ctx) {
 
           const progress = getBlockProgress(state, block);
           const reviewBadge = progress?.hasReview ? `<span class="block-review-dot" title="Contém aula marcada para revisão"></span>` : '';
-          const progressHtml = progress ? `<span class="block-progress-pill">${reviewBadge}${progress.done}/${progress.total}</span>` : '';
+          const progressHtml = progress
+            ? `<span class="block-progress-pill">${reviewBadge}${progress.done}/${progress.total}</span>`
+            : isReviewBlock
+              ? '<span class="block-review-tag">FSRS</span>'
+              : '';
 
           const showPreviewBtn = !isPersonal || Boolean(block.notes && block.notes.trim());
           const previewBtnHtml = showPreviewBtn
@@ -452,7 +482,7 @@ export function renderWeeklyGrid(container, ctx) {
 
           return `
             <article
-              class="time-block ${isPersonal ? 'is-personal' : ''} ${isSingleSlot ? 'is-single-slot' : ''} ${isCompact ? 'is-compact' : ''} ${showPreviewBtn ? 'has-preview-btn' : ''} ${isDimmed ? 'is-dimmed' : ''}"
+              class="time-block ${isPersonal ? 'is-personal' : ''} ${isReviewBlock ? 'is-review-block' : ''} ${isSingleSlot ? 'is-single-slot' : ''} ${isCompact ? 'is-compact' : ''} ${showPreviewBtn ? 'has-preview-btn' : ''} ${isDimmed ? 'is-dimmed' : ''}"
               data-block-id="${escapeHtml(block.id)}"
               style="top: ${topPx}px; height: ${heightPx}px; left: calc(${leftPct}% + 3px); width: calc(${widthPct}% - 6px); ${styleVars}"
               tabindex="0"
@@ -505,6 +535,15 @@ export function renderWeeklyGrid(container, ctx) {
 
   container.scrollTop = prevScrollTop;
   container.scrollLeft = prevScrollLeft;
+
+  container.querySelectorAll('[data-open-reviews-date]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof onOpenReviews === 'function') {
+        onOpenReviews(btn.dataset.openReviewsDate);
+      }
+    });
+  });
 
   attachGridInteractions(container, {
     state,

@@ -7,6 +7,22 @@ import {
   getItemRef,
   getModuleById,
 } from './anpec-catalog.js';
+import {
+  FSRS_RATINGS,
+  applyFsrsReview,
+  computeRetrievability,
+  createInitialFsrsCard,
+  diffDaysIso,
+  getLocalTodayIso,
+  previewFsrsRatings,
+} from './fsrs.js';
+
+export const DEFAULT_REVIEW_SCHEDULE = Object.freeze({
+  enabled: true,
+  weekdayIndex: 4, // 0=Seg .. 4=Sex, or 'auto' (dia útil com mais revisões)
+  shift: 'afternoon', // 'morning' (08:00–12:00) | 'afternoon' (14:00–18:00)
+  retention: 0.9,
+});
 
 export const COLOR_PALETTE = {
   cobalt: { label: 'Azul', color: '#0088FF', tint: 'rgba(0, 136, 255, 0.10)', border: 'rgba(0, 136, 255, 0.28)' },
@@ -635,4 +651,323 @@ export function escapeHtml(str) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+export function getReviewScheduleSettings(state) {
+  const raw = state?.settings?.reviewSchedule && typeof state.settings.reviewSchedule === 'object'
+    ? state.settings.reviewSchedule
+    : {};
+  const enabled = raw.enabled !== undefined ? Boolean(raw.enabled) : DEFAULT_REVIEW_SCHEDULE.enabled;
+  const weekdayIndex =
+    raw.weekdayIndex === 'auto' ||
+    (Number.isInteger(raw.weekdayIndex) && raw.weekdayIndex >= 0 && raw.weekdayIndex <= 4)
+      ? raw.weekdayIndex
+      : DEFAULT_REVIEW_SCHEDULE.weekdayIndex;
+  const shift = raw.shift === 'morning' || raw.shift === 'afternoon' ? raw.shift : DEFAULT_REVIEW_SCHEDULE.shift;
+  const retention =
+    Number.isFinite(Number(raw.retention)) && Number(raw.retention) >= 0.8 && Number(raw.retention) <= 0.97
+      ? Number(raw.retention)
+      : DEFAULT_REVIEW_SCHEDULE.retention;
+  return { enabled, weekdayIndex, shift, retention };
+}
+
+export function ensureItemFsrsOnProgress(state, itemId, { dueImmediately = false, todayIso = getLocalTodayIso() } = {}) {
+  const ref = getItemRef(itemId);
+  if (!ref) return null;
+  const prog = getItemProgress(state, ref.item);
+  const existing = state?.progress?.[itemId]?.srs;
+  const { retention } = getReviewScheduleSettings(state);
+
+  if (dueImmediately) {
+    const base = existing && typeof existing === 'object'
+      ? { ...existing, dueDate: todayIso }
+      : createInitialFsrsCard({ todayIso, retention, initialRating: FSRS_RATINGS.HARD, dueImmediately: true });
+    setItemProgressField(state, itemId, { srs: base });
+    return base;
+  }
+
+  if (prog.isDone && (!existing || typeof existing !== 'object')) {
+    const initial = createInitialFsrsCard({ todayIso, retention, initialRating: FSRS_RATINGS.GOOD });
+    setItemProgressField(state, itemId, { srs: initial });
+    return initial;
+  }
+  return existing || null;
+}
+
+export function reviewItemWithFsrs(state, itemId, rating, { todayIso = getLocalTodayIso() } = {}) {
+  const ref = getItemRef(itemId);
+  if (!ref) return null;
+  const { retention } = getReviewScheduleSettings(state);
+  const existingSrs = state?.progress?.[itemId]?.srs || null;
+  const updated = applyFsrsReview(existingSrs, rating, { todayIso, retention });
+  const { intervalDays: _interval, ...persistedSrs } = updated;
+  setItemProgressField(state, itemId, {
+    srs: persistedSrs,
+    needsReview: rating === FSRS_RATINGS.AGAIN,
+  });
+  return updated;
+}
+
+export function computeFsrsQueue(state, { phase = 'all', todayIso = getLocalTodayIso() } = {}) {
+  const strategy = state?.settings?.strategy || 'extensivo';
+  const { retention } = getReviewScheduleSettings(state);
+  const questionLogs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+
+  // Index difficult & medium questions per module for active recall during review
+  const moduleQuestions = new Map();
+  for (let i = questionLogs.length - 1; i >= 0; i -= 1) {
+    const q = questionLogs[i];
+    if (!q || (q.difficulty !== 'dificil' && q.difficulty !== 'media')) continue;
+    const key = `${q.disciplineId}:${q.moduleId}`;
+    if (!moduleQuestions.has(key)) moduleQuestions.set(key, []);
+    moduleQuestions.get(key).push(q);
+  }
+  for (const list of moduleQuestions.values()) {
+    list.sort((a, b) => (a.difficulty === 'dificil' ? 0 : 1) - (b.difficulty === 'dificil' ? 0 : 1));
+  }
+
+  const overdue = [];
+  const today = [];
+  const upcoming7 = [];
+  const later = [];
+  const byDate = new Map();
+  let totalScheduled = 0;
+  let retrievabilitySum = 0;
+
+  for (const disc of ANPEC_DISCIPLINES) {
+    const sw = getSwatch(disc.colorKey);
+    for (const mod of disc.modules) {
+      const modKey = `${disc.id}:${mod.id}`;
+      const relatedQuestions = (moduleQuestions.get(modKey) || []).slice(0, 4);
+
+      for (const item of getAllModuleItems(mod)) {
+        if (phase === 'aprendendo' && item.phase !== 'aprendendo') continue;
+        if (phase === 'praticando' && item.phase !== 'praticando') continue;
+
+        const prog = getItemProgress(state, item);
+        if (!prog.included) continue;
+
+        const storedSrs = state?.progress?.[item.id]?.srs;
+        const hasStoredSrs = Boolean(storedSrs && typeof storedSrs === 'object' && storedSrs.dueDate);
+        const shouldTrack = hasStoredSrs || prog.isDone || prog.needsReview;
+        if (!shouldTrack) continue;
+
+        const effectiveSrs = hasStoredSrs
+          ? storedSrs
+          : createInitialFsrsCard({
+              todayIso,
+              retention,
+              initialRating: prog.needsReview ? FSRS_RATINGS.HARD : FSRS_RATINGS.GOOD,
+              dueImmediately: prog.needsReview,
+            });
+
+        const dueDate = prog.needsReview && diffDaysIso(todayIso, effectiveSrs.dueDate) > 0
+          ? todayIso
+          : effectiveSrs.dueDate;
+        const daysUntilDue = diffDaysIso(todayIso, dueDate);
+        const retrievability = computeRetrievability(effectiveSrs, todayIso);
+        const retrievabilityPct = Math.round(retrievability * 100);
+        const priority = getItemPriority(item, strategy);
+        const previews = previewFsrsRatings(hasStoredSrs ? storedSrs : null, { todayIso, retention });
+
+        let status = 'later';
+        if (daysUntilDue < 0) status = 'overdue';
+        else if (daysUntilDue === 0) status = 'today';
+        else if (daysUntilDue <= 7) status = 'upcoming';
+
+        const entry = {
+          disc,
+          mod,
+          item,
+          color: sw.color,
+          progress: prog,
+          priority,
+          srs: effectiveSrs,
+          dueDate,
+          daysUntilDue,
+          retrievability,
+          retrievabilityPct,
+          status,
+          previews,
+          relatedQuestions,
+        };
+
+        totalScheduled += 1;
+        retrievabilitySum += retrievability;
+
+        if (status === 'overdue') overdue.push(entry);
+        else if (status === 'today') today.push(entry);
+        else if (status === 'upcoming') upcoming7.push(entry);
+        else later.push(entry);
+
+        // Calendar date mapping: overdue items accumulate onto today so the user sees them immediately
+        const calendarDate = daysUntilDue < 0 ? todayIso : dueDate;
+        if (!byDate.has(calendarDate)) byDate.set(calendarDate, []);
+        byDate.get(calendarDate).push(entry);
+      }
+    }
+  }
+
+  const sortUrgency = (a, b) =>
+    a.retrievability - b.retrievability ||
+    b.priority - a.priority ||
+    a.daysUntilDue - b.daysUntilDue;
+
+  overdue.sort(sortUrgency);
+  today.sort(sortUrgency);
+  upcoming7.sort((a, b) => a.daysUntilDue - b.daysUntilDue || b.priority - a.priority);
+  later.sort((a, b) => a.daysUntilDue - b.daysUntilDue || b.priority - a.priority);
+
+  return {
+    todayIso,
+    retention,
+    totalScheduled,
+    avgRetentionPct: totalScheduled > 0 ? Math.round((retrievabilitySum / totalScheduled) * 100) : 100,
+    dueCount: overdue.length + today.length,
+    overdue,
+    today,
+    dueNow: [...overdue, ...today],
+    upcoming7,
+    later,
+    byDate,
+  };
+}
+
+/**
+ * Ensures each current/future week has a dedicated half-workday (4h) Review block
+ * on the weekly grid, linked to that week's due FSRS items, while NEVER overriding
+ * manual user positioning/edits or recreating a block the user explicitly deleted.
+ */
+export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = false } = {}) {
+  if (!state || !Array.isArray(state.blocks)) return false;
+  const sched = getReviewScheduleSettings(state);
+  const weekDays = getWeekDays(weekStartDate);
+  const weekIso = weekDays[0].iso;
+  const weekEndIso = weekDays[6].iso;
+  const todayIso = getLocalTodayIso();
+
+  if (!sched.enabled) return false;
+  if (weekEndIso < todayIso) return false;
+
+  const dismissed = Array.isArray(state.settings?.dismissedReviewWeeks)
+    ? state.settings.dismissedReviewWeeks
+    : [];
+  if (!forceRecreate && dismissed.includes(weekIso)) return false;
+
+  const blockId = `blk-rev-${weekIso}`;
+  const weekSet = new Set(weekDays.map((d) => d.iso));
+  const queue = computeFsrsQueue(state, { phase: 'all', todayIso });
+
+  // Collect FSRS items due within this week (or overdue if viewing current week)
+  const weekReviewItems = [];
+  for (const day of weekDays) {
+    const list = queue.byDate.get(day.iso);
+    if (list && list.length > 0) {
+      weekReviewItems.push(...list);
+    }
+  }
+
+  // Group items by discipline+module for block entries (up to 6 module groups)
+  const entryMap = new Map();
+  for (const r of weekReviewItems) {
+    const key = `${r.disc.id}:${r.mod.id}`;
+    if (!entryMap.has(key)) {
+      entryMap.set(key, { disciplineId: r.disc.id, moduleId: r.mod.id, itemIds: [] });
+    }
+    const bucket = entryMap.get(key);
+    if (!bucket.itemIds.includes(r.item.id)) {
+      bucket.itemIds.push(r.item.id);
+    }
+  }
+  const autoEntries = Array.from(entryMap.values()).slice(0, 6);
+  const autoNotes =
+    weekReviewItems.length > 0
+      ? `Meio período reservado para revisão FSRS (${weekReviewItems.length} ${weekReviewItems.length === 1 ? 'item previsto' : 'itens previstos'} na semana). Arraste ou edite para ajustar ao seu horário.`
+      : 'Meio período reservado para revisões FSRS da semana. Conclua aulas/listas para preencher automaticamente ou ajuste o dia e horário.';
+
+  const existing = state.blocks.find((b) => b.id === blockId || (b.isReviewBlock && weekSet.has(b.date)));
+
+  if (existing) {
+    let changed = false;
+    if (!existing.userAdjusted) {
+      // Only update date/shift automatically if user hasn't manually moved/edited this block
+      const targetDayIdx = resolvePreferredReviewWeekday(sched, weekDays, queue.byDate);
+      const targetDate = weekDays[targetDayIdx].iso;
+      const { startSlot, endSlot } = resolveNonOverlappingReviewSlots(
+        state.blocks,
+        targetDate,
+        sched.shift,
+        existing.id,
+      );
+      if (existing.date !== targetDate || existing.startSlot !== startSlot || existing.endSlot !== endSlot) {
+        existing.date = targetDate;
+        existing.startSlot = startSlot;
+        existing.endSlot = endSlot;
+        changed = true;
+      }
+      if (JSON.stringify(existing.entries || []) !== JSON.stringify(autoEntries)) {
+        existing.entries = autoEntries;
+        changed = true;
+      }
+      if (!existing.notes || existing.notes.startsWith('Meio período reservado para revisão')) {
+        if (existing.notes !== autoNotes) {
+          existing.notes = autoNotes;
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  const targetDayIdx = resolvePreferredReviewWeekday(sched, weekDays, queue.byDate);
+  const targetDate = weekDays[targetDayIdx].iso;
+  const { startSlot, endSlot } = resolveNonOverlappingReviewSlots(state.blocks, targetDate, sched.shift, null);
+
+  state.blocks.push({
+    id: blockId,
+    kind: 'study',
+    isReviewBlock: true,
+    userAdjusted: false,
+    date: targetDate,
+    startSlot,
+    endSlot,
+    title: 'Revisão ANPEC (FSRS)',
+    notes: autoNotes,
+    actualMinutes: 0,
+    entries: autoEntries,
+  });
+
+  if (forceRecreate && Array.isArray(state.settings?.dismissedReviewWeeks)) {
+    state.settings.dismissedReviewWeeks = state.settings.dismissedReviewWeeks.filter((w) => w !== weekIso);
+  }
+  return true;
+}
+
+function resolvePreferredReviewWeekday(sched, weekDays, byDate) {
+  if (sched.weekdayIndex === 'auto') {
+    let bestIdx = 4; // Friday default
+    let bestCount = -1;
+    for (let i = 0; i < 5; i += 1) {
+      const count = (byDate.get(weekDays[i].iso) || []).length;
+      if (count > bestCount) {
+        bestCount = count;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+  return Math.max(0, Math.min(4, Number(sched.weekdayIndex ?? 4)));
+}
+
+function resolveNonOverlappingReviewSlots(blocks, dateIso, preferredShift, ignoreBlockId) {
+  const morning = { startSlot: 32, endSlot: 48 }; // 08:00–12:00 (4h)
+  const afternoon = { startSlot: 56, endSlot: 72 }; // 14:00–18:00 (4h)
+  const candidates = preferredShift === 'morning' ? [morning, afternoon] : [afternoon, morning];
+
+  const dayBlocks = blocks.filter((b) => b.date === dateIso && b.id !== ignoreBlockId);
+  for (const cand of candidates) {
+    const overlaps = dayBlocks.some((b) => b.startSlot < cand.endSlot && b.endSlot > cand.startSlot);
+    if (!overlaps) return cand;
+  }
+  return candidates[0];
 }
