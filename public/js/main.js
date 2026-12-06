@@ -10,6 +10,7 @@ import { exportReportPdf, exportReportPng } from './report-export.js';
 import {
   ANPEC_DISCIPLINES,
   MONTH_SHORT,
+  REVIEW_STAGE_META,
   addDays,
   computeAnpecMetrics,
   computeEvolutionSeries,
@@ -17,13 +18,14 @@ import {
   computeStudyTimeSlices,
   computeWeekSummary,
   createId,
-  ensureModuleFsrsOnProgress,
+  ensureModuleStageFsrsOnProgress,
   escapeHtml,
   formatMinutes,
   formatWeekRange,
   getBlockPlannedMinutes,
   getItemProgress,
   getItemRef,
+  getItemReviewStage,
   getReviewScheduleSettings,
   getSwatch,
   getWeekDays,
@@ -130,11 +132,15 @@ function handleItemAction(itemId, action, { skipRender = false } = {}) {
   if (nextDone !== prevDone) {
     recordProgressDelta(appState, ref.item, nextDone - prevDone);
     if (nextDone >= ref.item.totalCount) {
-      const modInit = ensureModuleFsrsOnProgress(appState, ref.mod.id);
-      if (modInit?.created && modInit.srs?.dueDate) {
-        const dt = parseIsoDateLocal(modInit.srs.dueDate);
-        const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : modInit.srs.dueDate;
-        autoScheduledToast = `Módulo ${ref.mod.name} concluído · revisão agendada para ${dateStr}.`;
+      const itemStage = getItemReviewStage(ref.item);
+      if (itemStage) {
+        const modInit = ensureModuleStageFsrsOnProgress(appState, ref.mod.id, itemStage);
+        if (modInit?.created && modInit.srs?.dueDate) {
+          const dt = parseIsoDateLocal(modInit.srs.dueDate);
+          const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : modInit.srs.dueDate;
+          const stageLabel = REVIEW_STAGE_META[itemStage]?.shortLabel || itemStage;
+          autoScheduledToast = `${ref.mod.name} (${stageLabel}) concluído · revisão agendada para ${dateStr}.`;
+        }
       }
     }
   }
@@ -203,21 +209,22 @@ const questionsCtrl = createQuestionsController({
 
 const reviewsCtrl = createReviewsController({
   getState: () => appState,
-  onRateModuleReview: (moduleId, rating) => {
-    const updated = reviewModuleWithFsrs(appState, moduleId, rating);
+  onRateModuleReview: (moduleId, rating, stage) => {
+    const updated = reviewModuleWithFsrs(appState, moduleId, rating, { stage });
     if (!updated) return;
     syncWeeklyReviewBlock(appState, currentWeekStart);
     commitChange(true);
     const dt = parseIsoDateLocal(updated.dueDate);
     const dateStr = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : updated.dueDate;
-    showToast(`${updated.mod.name} · próxima revisão em ${formatIntervalLabel(updated.intervalDays)} (${dateStr}).`);
+    const stageLabel = REVIEW_STAGE_META[updated.stage]?.shortLabel || updated.stage;
+    showToast(`${updated.mod.name} (${stageLabel}) · próxima revisão em ${formatIntervalLabel(updated.intervalDays)} (${dateStr}).`);
   },
-  onRemoveModuleReview: (moduleId) => {
-    const removed = removeModuleFromFsrs(appState, moduleId);
+  onRemoveModuleReview: (moduleId, stage) => {
+    const removed = removeModuleFromFsrs(appState, moduleId, stage);
     if (!removed) return;
     syncWeeklyReviewBlock(appState, currentWeekStart);
     commitChange(true);
-    showToast('Módulo removido do ciclo de revisões.');
+    showToast('Etapa removida do ciclo de revisões.');
   },
   onUpdateReviewSchedule: (patch) => {
     const current = getReviewScheduleSettings(appState);
@@ -361,7 +368,7 @@ function renderAll() {
   renderSidebar();
 
   if (navReviewsBadge && appState) {
-    const dueCount = computeFsrsQueue(appState, { disciplineId: 'all' }).dueCount;
+    const dueCount = computeFsrsQueue(appState, { stage: 'all', disciplineId: 'all' }).dueCount;
     navReviewsBadge.textContent = String(dueCount);
     navReviewsBadge.hidden = dueCount <= 0;
   }

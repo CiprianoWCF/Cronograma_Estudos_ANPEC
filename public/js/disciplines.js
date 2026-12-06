@@ -3,6 +3,8 @@ import { diffDaysIso, getLocalTodayIso, parseIsoDateLocal } from './fsrs.js';
 import {
   ANPEC_DISCIPLINES,
   MONTH_SHORT,
+  REVIEW_STAGE_LIST,
+  REVIEW_STAGES,
   escapeHtml,
   getAllModuleItems,
   getDisciplineById,
@@ -166,19 +168,29 @@ export function createDisciplinesController(deps) {
         }
 
         const isOpen = Boolean(queryLower || statusFilter !== 'all' || expandedModuleIds.has(mod.id));
-        const modSrs = getModuleReviewCard(state, mod.id);
-        let revPillHtml = '';
-        if (modSrs && modSrs.dueDate) {
-          const todayIso = getLocalTodayIso();
-          const diff = diffDaysIso(todayIso, modSrs.dueDate);
-          const dt = parseIsoDateLocal(modSrs.dueDate);
-          const dateLabel = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : modSrs.dueDate;
-          if (diff <= 0) {
-            revPillHtml = `<span class="stat-pill is-review-due">Revisar hoje</span>`;
-          } else {
-            revPillHtml = `<span class="stat-pill is-review-scheduled">Revisão: ${escapeHtml(dateLabel)}</span>`;
-          }
+        const todayIso = getLocalTodayIso();
+        const revPills = [];
+        for (const stg of REVIEW_STAGE_LIST) {
+          const card = getModuleReviewCard(state, mod.id, stg);
+          if (!card || !card.dueDate) continue;
+          const diff = diffDaysIso(todayIso, card.dueDate);
+          const dt = parseIsoDateLocal(card.dueDate);
+          const dateLabel = dt ? `${dt.getDate()} ${MONTH_SHORT[dt.getMonth()]}` : card.dueDate;
+          const shortTag =
+            stg === REVIEW_STAGES.APRENDENDO ? 'Aprend.' : stg === REVIEW_STAGES.PRATICANDO_L1 ? 'L1' : 'L2';
+          const toneCls =
+            diff <= 0
+              ? 'is-review-due'
+              : stg === REVIEW_STAGES.PRATICANDO_L1
+                ? 'is-review-l1'
+                : stg === REVIEW_STAGES.PRATICANDO_L2
+                  ? 'is-review-l2'
+                  : 'is-review-scheduled';
+          revPills.push(
+            `<span class="stat-pill ${toneCls}">${diff <= 0 ? `Rev. ${shortTag}: hoje` : `Rev. ${shortTag}: ${escapeHtml(dateLabel)}`}</span>`,
+          );
         }
+        const revPillHtml = revPills.join('');
 
         return `
           <section class="anpec-module-card" data-mod-id="${escapeHtml(mod.id)}">

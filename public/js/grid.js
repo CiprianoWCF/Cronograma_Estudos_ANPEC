@@ -328,7 +328,7 @@ export function renderWeeklyGrid(container, ctx) {
   const now = new Date();
   const nowSlotFloat = (now.getHours() * 60 + now.getMinutes()) / 15;
 
-  const fsrsQueue = computeFsrsQueue(state, { disciplineId: 'all', todayIso });
+  const fsrsQueue = computeFsrsQueue(state, { stage: 'all', disciplineId: 'all', todayIso });
 
   // Build Header
   const headerCellsHtml = days
@@ -340,9 +340,9 @@ export function renderWeeklyGrid(container, ctx) {
       const dayReviews = fsrsQueue.byDate.get(day.iso) || [];
       const reviewTooltip =
         dayReviews.length > 0
-          ? `Revisões de módulos (${dayReviews.length}): ${dayReviews
+          ? `Revisões FSRS (${dayReviews.length}): ${dayReviews
               .slice(0, 5)
-              .map((r) => `${r.disc.shortName} — ${r.mod.name}`)
+              .map((r) => `${r.disc.shortName} — ${r.mod.name} (${r.stageMeta.shortLabel})`)
               .join(' | ')}`
           : '';
       const isToday = day.iso === todayIso;

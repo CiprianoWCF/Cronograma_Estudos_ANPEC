@@ -673,64 +673,160 @@ export function getReviewScheduleSettings(state) {
   return { enabled, weekdayIndex, shift, retention };
 }
 
-export function getModuleCompletionStats(state, mod, strategy = 'extensivo') {
-  let aprendendoTotal = 0;
-  let aprendendoDone = 0;
-  let praticandoTotal = 0;
-  let praticandoDone = 0;
-  let maxPriority = 1;
-  let hasNeedsReview = false;
+export const REVIEW_STAGES = Object.freeze({
+  APRENDENDO: 'aprendendo',
+  PRATICANDO_L1: 'praticando_l1',
+  PRATICANDO_L2: 'praticando_l2',
+});
 
-  for (const item of getAllModuleItems(mod)) {
+export const REVIEW_STAGE_LIST = Object.freeze([
+  REVIEW_STAGES.APRENDENDO,
+  REVIEW_STAGES.PRATICANDO_L1,
+  REVIEW_STAGES.PRATICANDO_L2,
+]);
+
+export const REVIEW_STAGE_META = Object.freeze({
+  aprendendo: {
+    id: 'aprendendo',
+    label: 'Aprendendo',
+    shortLabel: 'Aprendendo',
+    pillLabel: 'Aprendendo',
+    description: 'Revisão do módulo sem listas do Praticando (aulas e Lista do Aprendendo).',
+  },
+  praticando_l1: {
+    id: 'praticando_l1',
+    label: 'Praticando · Lista 1',
+    shortLabel: 'Lista 1',
+    pillLabel: 'Lista 1',
+    description: 'Revisão à parte da Lista 1 do módulo (nível intermediário/difícil).',
+  },
+  praticando_l2: {
+    id: 'praticando_l2',
+    label: 'Praticando · Lista 2',
+    shortLabel: 'Lista 2',
+    pillLabel: 'Lista 2',
+    description: 'Revisão à parte da Lista 2 do módulo (nível mais difícil, após a Lista 1).',
+  },
+});
+
+const STAGE_ALIASES = new Map([
+  ['aprendendo', REVIEW_STAGES.APRENDENDO],
+  ['teoria', REVIEW_STAGES.APRENDENDO],
+  ['praticando_l1', REVIEW_STAGES.PRATICANDO_L1],
+  ['l1', REVIEW_STAGES.PRATICANDO_L1],
+  ['lista1', REVIEW_STAGES.PRATICANDO_L1],
+  ['lista_1', REVIEW_STAGES.PRATICANDO_L1],
+  ['praticando_l2', REVIEW_STAGES.PRATICANDO_L2],
+  ['l2', REVIEW_STAGES.PRATICANDO_L2],
+  ['lista2', REVIEW_STAGES.PRATICANDO_L2],
+  ['lista_2', REVIEW_STAGES.PRATICANDO_L2],
+]);
+
+export function normalizeReviewStage(input) {
+  const key = String(input ?? '').trim().toLowerCase();
+  return STAGE_ALIASES.get(key) || null;
+}
+
+export function makeModuleReviewKey(moduleId, stage = REVIEW_STAGES.APRENDENDO) {
+  const s = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+  return `${moduleId}:${s}`;
+}
+
+export function moduleHasReviewStage(mod, stage) {
+  if (!mod) return false;
+  if (stage === REVIEW_STAGES.APRENDENDO) return Array.isArray(mod.topics) && mod.topics.length > 0;
+  if (stage === REVIEW_STAGES.PRATICANDO_L1) {
+    return Array.isArray(mod.lists) && mod.lists.some((l) => l.listType === 'L1');
+  }
+  if (stage === REVIEW_STAGES.PRATICANDO_L2) {
+    return Array.isArray(mod.lists) && mod.lists.some((l) => l.listType === 'L2');
+  }
+  return false;
+}
+
+export function getModuleStageItems(mod, stage) {
+  if (!mod) return [];
+  if (stage === REVIEW_STAGES.APRENDENDO) return Array.isArray(mod.topics) ? mod.topics : [];
+  if (stage === REVIEW_STAGES.PRATICANDO_L1) {
+    return (Array.isArray(mod.lists) ? mod.lists : []).filter((l) => l.listType === 'L1');
+  }
+  if (stage === REVIEW_STAGES.PRATICANDO_L2) {
+    return (Array.isArray(mod.lists) ? mod.lists : []).filter((l) => l.listType === 'L2');
+  }
+  return [];
+}
+
+export function getModuleStageStats(state, mod, stage = REVIEW_STAGES.APRENDENDO, strategy = 'extensivo') {
+  const items = getModuleStageItems(mod, stage);
+  let includedTotal = 0;
+  let includedDone = 0;
+  let rawTotal = 0;
+  let rawDone = 0;
+  let maxPriority = 1;
+
+  for (const item of items) {
     const prog = getItemProgress(state, item);
-    if (prog.needsReview) hasNeedsReview = true;
     const prio = getItemPriority(item, strategy);
     if (prio > maxPriority) maxPriority = prio;
-    if (!prog.included) continue;
-    if (item.phase === 'aprendendo') {
-      aprendendoTotal += item.totalCount;
-      aprendendoDone += prog.doneCount;
-    } else {
-      praticandoTotal += item.totalCount;
-      praticandoDone += prog.doneCount;
+    rawTotal += item.totalCount;
+    rawDone += prog.doneCount;
+    if (prog.included) {
+      includedTotal += item.totalCount;
+      includedDone += prog.doneCount;
     }
   }
 
-  const includedTotal = aprendendoTotal + praticandoTotal;
-  const doneTotal = aprendendoDone + praticandoDone;
-  const pct = includedTotal > 0 ? Math.round((doneTotal / includedTotal) * 100) : 0;
-  const isComplete = includedTotal > 0 && doneTotal >= includedTotal;
+  const effectiveTotal = includedTotal > 0 ? includedTotal : rawTotal;
+  const effectiveDone = includedTotal > 0 ? includedDone : rawDone;
+  const pct = effectiveTotal > 0 ? Math.round((effectiveDone / effectiveTotal) * 100) : 0;
+  const isComplete = includedTotal > 0 && includedDone >= includedTotal;
 
   return {
-    aprendendoTotal,
-    aprendendoDone,
-    praticandoTotal,
-    praticandoDone,
-    includedTotal,
-    doneTotal,
+    total: effectiveTotal,
+    done: effectiveDone,
     pct,
     isComplete,
-    hasNeedsReview,
     priority: maxPriority,
   };
 }
 
-export function getModuleReviewCard(state, moduleId) {
-  const card = state?.moduleReviews?.[moduleId];
-  return card && typeof card === 'object' && card.dueDate ? card : null;
+export function getModuleReviewCard(state, moduleId, stage = REVIEW_STAGES.APRENDENDO) {
+  const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+  const keyed = state?.moduleReviews?.[makeModuleReviewKey(moduleId, normStage)];
+  if (keyed && typeof keyed === 'object' && keyed.dueDate) return keyed;
+  // Backwards compatibility: legacy moduleReviews[moduleId] maps to the 'aprendendo' stage
+  if (normStage === REVIEW_STAGES.APRENDENDO) {
+    const legacy = state?.moduleReviews?.[moduleId];
+    if (legacy && typeof legacy === 'object' && legacy.dueDate) return legacy;
+  }
+  return null;
 }
 
-export function ensureModuleFsrsOnProgress(state, moduleId, { todayIso = getLocalTodayIso() } = {}) {
+export function getItemReviewStage(item) {
+  if (!item) return null;
+  if (item.phase === 'aprendendo') return REVIEW_STAGES.APRENDENDO;
+  if (item.listType === 'L1') return REVIEW_STAGES.PRATICANDO_L1;
+  if (item.listType === 'L2') return REVIEW_STAGES.PRATICANDO_L2;
+  return null;
+}
+
+export function ensureModuleStageFsrsOnProgress(
+  state,
+  moduleId,
+  stage = REVIEW_STAGES.APRENDENDO,
+  { todayIso = getLocalTodayIso() } = {},
+) {
   const ref = getModuleRefById(moduleId);
-  if (!ref) return null;
+  const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+  if (!ref || !moduleHasReviewStage(ref.mod, normStage)) return null;
   if (!state.moduleReviews || typeof state.moduleReviews !== 'object') {
     state.moduleReviews = {};
   }
-  const existing = getModuleReviewCard(state, moduleId);
-  if (existing) return { created: false, srs: existing };
+  const existing = getModuleReviewCard(state, moduleId, normStage);
+  if (existing) return { created: false, stage: normStage, srs: existing };
 
   const strategy = state?.settings?.strategy || 'extensivo';
-  const stats = getModuleCompletionStats(state, ref.mod, strategy);
+  const stats = getModuleStageStats(state, ref.mod, normStage, strategy);
   if (!stats.isComplete) return null;
 
   const { retention } = getReviewScheduleSettings(state);
@@ -739,44 +835,79 @@ export function ensureModuleFsrsOnProgress(state, moduleId, { todayIso = getLoca
     retention,
     initialRating: FSRS_RATINGS.GOOD,
   });
-  state.moduleReviews[moduleId] = { ...initial, lastRating: FSRS_RATINGS.GOOD };
-  return { created: true, srs: state.moduleReviews[moduleId], disc: ref.disc, mod: ref.mod };
+  const key = makeModuleReviewKey(moduleId, normStage);
+  state.moduleReviews[key] = { ...initial, lastRating: FSRS_RATINGS.GOOD };
+  return {
+    created: true,
+    stage: normStage,
+    srs: state.moduleReviews[key],
+    disc: ref.disc,
+    mod: ref.mod,
+  };
 }
 
-export function reviewModuleWithFsrs(state, moduleId, rating, { todayIso = getLocalTodayIso() } = {}) {
+export function reviewModuleWithFsrs(
+  state,
+  moduleId,
+  rating,
+  { stage = REVIEW_STAGES.APRENDENDO, todayIso = getLocalTodayIso() } = {},
+) {
   const ref = getModuleRefById(moduleId);
-  if (!ref) return null;
+  const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+  if (!ref || !moduleHasReviewStage(ref.mod, normStage)) return null;
   if (!state.moduleReviews || typeof state.moduleReviews !== 'object') {
     state.moduleReviews = {};
   }
   const { retention } = getReviewScheduleSettings(state);
-  const existingSrs = getModuleReviewCard(state, moduleId);
+  const existingSrs = getModuleReviewCard(state, moduleId, normStage);
   const updated = applyFsrsReview(existingSrs, rating, { todayIso, retention });
   const { intervalDays, ...persistedSrs } = updated;
-  state.moduleReviews[moduleId] = {
+  const key = makeModuleReviewKey(moduleId, normStage);
+  state.moduleReviews[key] = {
     ...persistedSrs,
     lastRating: rating,
   };
-  return { ...updated, intervalDays, disc: ref.disc, mod: ref.mod };
+  // Clean up legacy un-keyed entry once migrated into `${moduleId}:aprendendo`
+  if (normStage === REVIEW_STAGES.APRENDENDO && Object.prototype.hasOwnProperty.call(state.moduleReviews, moduleId)) {
+    delete state.moduleReviews[moduleId];
+  }
+  return { ...updated, intervalDays, stage: normStage, disc: ref.disc, mod: ref.mod };
 }
 
-export function removeModuleFromFsrs(state, moduleId) {
+export function removeModuleFromFsrs(state, moduleId, stage = REVIEW_STAGES.APRENDENDO) {
   if (!state?.moduleReviews || typeof state.moduleReviews !== 'object') return false;
-  if (!Object.prototype.hasOwnProperty.call(state.moduleReviews, moduleId)) return false;
-  delete state.moduleReviews[moduleId];
-  return true;
+  const normStage = normalizeReviewStage(stage) || REVIEW_STAGES.APRENDENDO;
+  const key = makeModuleReviewKey(moduleId, normStage);
+  let removed = false;
+  if (Object.prototype.hasOwnProperty.call(state.moduleReviews, key)) {
+    delete state.moduleReviews[key];
+    removed = true;
+  }
+  if (normStage === REVIEW_STAGES.APRENDENDO && Object.prototype.hasOwnProperty.call(state.moduleReviews, moduleId)) {
+    delete state.moduleReviews[moduleId];
+    removed = true;
+  }
+  return removed;
 }
 
-export function computeFsrsQueue(state, { disciplineId = 'all', todayIso = getLocalTodayIso() } = {}) {
+export function computeFsrsQueue(
+  state,
+  { stage = 'all', disciplineId = 'all', todayIso = getLocalTodayIso() } = {},
+) {
   const strategy = state?.settings?.strategy || 'extensivo';
   const { retention } = getReviewScheduleSettings(state);
   const questionLogs = Array.isArray(state?.questionLogs) ? state.questionLogs : [];
+  const activeStageFilter = stage === 'all' ? 'all' : normalizeReviewStage(stage) || 'all';
+  // On 'all' or 'aprendendo', unscheduled list only offers 'aprendendo' so Praticando L1/L2 stay out of the way until reached
+  const unscheduledTargetStage =
+    activeStageFilter === 'all' ? REVIEW_STAGES.APRENDENDO : activeStageFilter;
 
-  // Count difficult & medium questions per module for lightweight context
+  // Count difficult & medium questions per module and phase for lightweight context
   const moduleDiffCounts = new Map();
   for (const q of questionLogs) {
     if (!q || (q.difficulty !== 'dificil' && q.difficulty !== 'media')) continue;
-    const key = `${q.disciplineId}:${q.moduleId}`;
+    const phaseKey = q.phase === 'aprendendo' ? 'aprendendo' : 'praticando';
+    const key = `${q.disciplineId}:${q.moduleId}:${phaseKey}`;
     const bucket = moduleDiffCounts.get(key) || { hard: 0, medium: 0 };
     if (q.difficulty === 'dificil') bucket.hard += 1;
     else bucket.medium += 1;
@@ -789,101 +920,141 @@ export function computeFsrsQueue(state, { disciplineId = 'all', todayIso = getLo
   const later = [];
   const unscheduled = [];
   const byDate = new Map();
+  const dueByStage = { all: 0, aprendendo: 0, praticando_l1: 0, praticando_l2: 0 };
+  const scheduledByStage = { all: 0, aprendendo: 0, praticando_l1: 0, praticando_l2: 0 };
+  const totalByStage = { all: 0, aprendendo: 0, praticando_l1: 0, praticando_l2: 0 };
   const dueByDiscipline = { all: 0 };
-  const scheduledByDiscipline = { all: 0 };
-  let totalModules = 0;
   let totalScheduled = 0;
   let retrievabilitySum = 0;
 
   for (const disc of ANPEC_DISCIPLINES) {
     dueByDiscipline[disc.id] = 0;
-    scheduledByDiscipline[disc.id] = 0;
     const sw = getSwatch(disc.colorKey);
 
     for (const mod of disc.modules) {
-      totalModules += 1;
-      const completion = getModuleCompletionStats(state, mod, strategy);
-      const storedSrs = getModuleReviewCard(state, mod.id);
-      const hasStoredSrs = Boolean(storedSrs);
-      const shouldTrack = hasStoredSrs || completion.isComplete;
-      const diffCounts = moduleDiffCounts.get(`${disc.id}:${mod.id}`) || { hard: 0, medium: 0 };
-      const previews = previewFsrsRatings(hasStoredSrs ? storedSrs : null, { todayIso, retention });
+      const stageStatsMap = {};
+      const stageTrackedMap = {};
 
-      if (!shouldTrack) {
-        if (disciplineId === 'all' || disciplineId === disc.id) {
-          unscheduled.push({
-            moduleId: mod.id,
-            disc,
-            mod,
-            color: sw.color,
-            completion,
-            priority: completion.priority,
-            previews,
-            hardCount: diffCounts.hard,
-            mediumCount: diffCounts.medium,
-          });
+      for (const stg of REVIEW_STAGE_LIST) {
+        if (!moduleHasReviewStage(mod, stg)) continue;
+        const stats = getModuleStageStats(state, mod, stg, strategy);
+        const stored = getModuleReviewCard(state, mod.id, stg);
+        stageStatsMap[stg] = stats;
+        stageTrackedMap[stg] = Boolean(stored) || stats.isComplete;
+      }
+
+      for (const stg of REVIEW_STAGE_LIST) {
+        if (!moduleHasReviewStage(mod, stg)) continue;
+        totalByStage[stg] += 1;
+        totalByStage.all += 1;
+
+        const stats = stageStatsMap[stg];
+        const storedSrs = getModuleReviewCard(state, mod.id, stg);
+        const hasStoredSrs = Boolean(storedSrs);
+        const shouldTrack = stageTrackedMap[stg];
+        const qPhase = stg === REVIEW_STAGES.APRENDENDO ? 'aprendendo' : 'praticando';
+        const diffCounts = moduleDiffCounts.get(`${disc.id}:${mod.id}:${qPhase}`) || { hard: 0, medium: 0 };
+        const previews = previewFsrsRatings(hasStoredSrs ? storedSrs : null, { todayIso, retention });
+
+        const prereqReady =
+          stg === REVIEW_STAGES.APRENDENDO
+            ? true
+            : stg === REVIEW_STAGES.PRATICANDO_L1
+              ? Boolean(stageTrackedMap[REVIEW_STAGES.APRENDENDO])
+              : Boolean(
+                  moduleHasReviewStage(mod, REVIEW_STAGES.PRATICANDO_L1)
+                    ? stageTrackedMap[REVIEW_STAGES.PRATICANDO_L1]
+                    : stageTrackedMap[REVIEW_STAGES.APRENDENDO],
+                );
+
+        if (!shouldTrack) {
+          if (stg === unscheduledTargetStage && (disciplineId === 'all' || disciplineId === disc.id)) {
+            unscheduled.push({
+              reviewKey: makeModuleReviewKey(mod.id, stg),
+              moduleId: mod.id,
+              stage: stg,
+              stageMeta: REVIEW_STAGE_META[stg],
+              disc,
+              mod,
+              color: sw.color,
+              completion: stats,
+              priority: stats.priority,
+              previews,
+              prereqReady,
+              hardCount: diffCounts.hard,
+              mediumCount: diffCounts.medium,
+            });
+          }
+          continue;
         }
-        continue;
+
+        const effectiveSrs = hasStoredSrs
+          ? storedSrs
+          : createInitialFsrsCard({
+              todayIso,
+              retention,
+              initialRating: FSRS_RATINGS.GOOD,
+            });
+
+        const dueDate = effectiveSrs.dueDate;
+        const daysUntilDue = diffDaysIso(todayIso, dueDate);
+        const retrievability = computeRetrievability(effectiveSrs, todayIso);
+        const retrievabilityPct = Math.round(retrievability * 100);
+
+        let status = 'later';
+        if (daysUntilDue < 0) status = 'overdue';
+        else if (daysUntilDue === 0) status = 'today';
+        else if (daysUntilDue <= 7) status = 'upcoming';
+
+        scheduledByStage.all += 1;
+        scheduledByStage[stg] += 1;
+        if (status === 'overdue' || status === 'today') {
+          dueByStage.all += 1;
+          dueByStage[stg] += 1;
+          if (activeStageFilter === 'all' || activeStageFilter === stg) {
+            dueByDiscipline.all += 1;
+            dueByDiscipline[disc.id] += 1;
+          }
+        }
+
+        if (activeStageFilter !== 'all' && activeStageFilter !== stg) continue;
+        if (disciplineId !== 'all' && disciplineId !== disc.id) continue;
+
+        const entry = {
+          reviewKey: makeModuleReviewKey(mod.id, stg),
+          moduleId: mod.id,
+          stage: stg,
+          stageMeta: REVIEW_STAGE_META[stg],
+          disc,
+          mod,
+          color: sw.color,
+          completion: stats,
+          priority: stats.priority,
+          srs: effectiveSrs,
+          hasStoredSrs,
+          dueDate,
+          daysUntilDue,
+          retrievability,
+          retrievabilityPct,
+          status,
+          previews,
+          prereqReady,
+          hardCount: diffCounts.hard,
+          mediumCount: diffCounts.medium,
+        };
+
+        totalScheduled += 1;
+        retrievabilitySum += retrievability;
+
+        if (status === 'overdue') overdue.push(entry);
+        else if (status === 'today') today.push(entry);
+        else if (status === 'upcoming') upcoming7.push(entry);
+        else later.push(entry);
+
+        const calendarDate = daysUntilDue < 0 ? todayIso : dueDate;
+        if (!byDate.has(calendarDate)) byDate.set(calendarDate, []);
+        byDate.get(calendarDate).push(entry);
       }
-
-      const effectiveSrs = hasStoredSrs
-        ? storedSrs
-        : createInitialFsrsCard({
-            todayIso,
-            retention,
-            initialRating: FSRS_RATINGS.GOOD,
-          });
-
-      const dueDate = effectiveSrs.dueDate;
-      const daysUntilDue = diffDaysIso(todayIso, dueDate);
-      const retrievability = computeRetrievability(effectiveSrs, todayIso);
-      const retrievabilityPct = Math.round(retrievability * 100);
-
-      let status = 'later';
-      if (daysUntilDue < 0) status = 'overdue';
-      else if (daysUntilDue === 0) status = 'today';
-      else if (daysUntilDue <= 7) status = 'upcoming';
-
-      scheduledByDiscipline.all += 1;
-      scheduledByDiscipline[disc.id] += 1;
-      if (status === 'overdue' || status === 'today') {
-        dueByDiscipline.all += 1;
-        dueByDiscipline[disc.id] += 1;
-      }
-
-      if (disciplineId !== 'all' && disciplineId !== disc.id) continue;
-
-      const entry = {
-        moduleId: mod.id,
-        disc,
-        mod,
-        color: sw.color,
-        completion,
-        priority: completion.priority,
-        srs: effectiveSrs,
-        hasStoredSrs,
-        dueDate,
-        daysUntilDue,
-        retrievability,
-        retrievabilityPct,
-        status,
-        previews,
-        hardCount: diffCounts.hard,
-        mediumCount: diffCounts.medium,
-      };
-
-      totalScheduled += 1;
-      retrievabilitySum += retrievability;
-
-      if (status === 'overdue') overdue.push(entry);
-      else if (status === 'today') today.push(entry);
-      else if (status === 'upcoming') upcoming7.push(entry);
-      else later.push(entry);
-
-      // Calendar date mapping: overdue modules accumulate onto today so they are immediately visible
-      const calendarDate = daysUntilDue < 0 ? todayIso : dueDate;
-      if (!byDate.has(calendarDate)) byDate.set(calendarDate, []);
-      byDate.get(calendarDate).push(entry);
     }
   }
 
@@ -896,11 +1067,15 @@ export function computeFsrsQueue(state, { disciplineId = 'all', todayIso = getLo
   today.sort(sortUrgency);
   upcoming7.sort((a, b) => a.daysUntilDue - b.daysUntilDue || b.priority - a.priority);
   later.sort((a, b) => a.daysUntilDue - b.daysUntilDue || b.priority - a.priority);
+  // For L1 and L2 unscheduled lists, put modules whose prerequisite stage is already active/completed first
+  unscheduled.sort((a, b) => Number(b.prereqReady) - Number(a.prereqReady));
 
   return {
     todayIso,
     retention,
-    totalModules,
+    activeStage: activeStageFilter,
+    unscheduledTargetStage,
+    totalInScope: activeStageFilter === 'all' ? totalByStage.aprendendo : totalByStage[activeStageFilter],
     totalScheduled,
     avgRetentionPct: totalScheduled > 0 ? Math.round((retrievabilitySum / totalScheduled) * 100) : 100,
     dueCount: overdue.length + today.length,
@@ -912,8 +1087,10 @@ export function computeFsrsQueue(state, { disciplineId = 'all', todayIso = getLo
     scheduledFuture: [...upcoming7, ...later],
     unscheduled,
     byDate,
+    dueByStage,
+    scheduledByStage,
+    totalByStage,
     dueByDiscipline,
-    scheduledByDiscipline,
   };
 }
 
@@ -940,34 +1117,43 @@ export function syncWeeklyReviewBlock(state, weekStartDate, { forceRecreate = fa
 
   const blockId = `blk-rev-${weekIso}`;
   const weekSet = new Set(weekDays.map((d) => d.iso));
-  const queue = computeFsrsQueue(state, { disciplineId: 'all', todayIso });
+  const queue = computeFsrsQueue(state, { stage: 'all', disciplineId: 'all', todayIso });
 
-  // Collect FSRS modules due within this week (or overdue if viewing current week)
-  const weekReviewModules = [];
-  const seenModIds = new Set();
+  // Collect FSRS module-stage reviews due within this week (or overdue if viewing current week)
+  const weekReviews = [];
+  const seenKeys = new Set();
   for (const day of weekDays) {
     const list = queue.byDate.get(day.iso);
     if (list && list.length > 0) {
       for (const r of list) {
-        if (!seenModIds.has(r.moduleId)) {
-          seenModIds.add(r.moduleId);
-          weekReviewModules.push(r);
+        if (!seenKeys.has(r.reviewKey)) {
+          seenKeys.add(r.reviewKey);
+          weekReviews.push(r);
         }
       }
     }
   }
 
-  // Link complete modules (itemIds: []) so the weekly block stays clean and module-focused
-  const autoEntries = weekReviewModules.slice(0, 6).map((r) => ({
-    disciplineId: r.disc.id,
-    moduleId: r.mod.id,
-    itemIds: [],
-  }));
+  // Deduplicate modules for block entries (itemIds: [] keeps the weekly block clean)
+  const entryMap = new Map();
+  for (const r of weekReviews) {
+    if (!entryMap.has(r.moduleId)) {
+      entryMap.set(r.moduleId, { disciplineId: r.disc.id, moduleId: r.mod.id, itemIds: [] });
+    }
+  }
+  const autoEntries = Array.from(entryMap.values()).slice(0, 6);
+
+  const stageCounts = { aprendendo: 0, praticando_l1: 0, praticando_l2: 0 };
+  for (const r of weekReviews) stageCounts[r.stage] += 1;
+  const breakdownParts = [];
+  if (stageCounts.aprendendo > 0) breakdownParts.push(`${stageCounts.aprendendo} Aprendendo`);
+  if (stageCounts.praticando_l1 > 0) breakdownParts.push(`${stageCounts.praticando_l1} Lista 1`);
+  if (stageCounts.praticando_l2 > 0) breakdownParts.push(`${stageCounts.praticando_l2} Lista 2`);
 
   const autoNotes =
-    weekReviewModules.length > 0
-      ? `Meio período reservado para revisão de módulos (${weekReviewModules.length} ${weekReviewModules.length === 1 ? 'módulo previsto' : 'módulos previstos'} na semana). Arraste ou edite para ajustar ao seu horário.`
-      : 'Meio período reservado para revisões de módulos (FSRS). Informe a dificuldade geral de um módulo na aba Revisões ou conclua um módulo em Conteúdo para agendar as datas.';
+    weekReviews.length > 0
+      ? `Meio período reservado para revisão FSRS (${breakdownParts.join(' · ')} na semana). Arraste ou edite para ajustar ao seu horário.`
+      : 'Meio período reservado para revisões de módulos (FSRS). Comece pela etapa Aprendendo (sem listas do Praticando) e adicione Lista 1 e Lista 2 quando chegar nessas etapas.';
 
   const existing = state.blocks.find((b) => b.id === blockId || (b.isReviewBlock && weekSet.has(b.date)));
 

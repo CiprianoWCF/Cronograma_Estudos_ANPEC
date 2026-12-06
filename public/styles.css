@@ -3925,9 +3925,9 @@ body.is-macos-electron .topbar .backup-menu-wrap {
 
 .fsrs-card-status {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -4379,6 +4379,84 @@ body.is-macos-electron .topbar .backup-menu-wrap {
   background: rgba(97, 85, 245, 0.12);
   color: #4B3FE0;
   font-weight: 600;
+}
+
+.stat-pill.is-review-l1 {
+  background: rgba(255, 141, 40, 0.14);
+  color: var(--apple-orange-ink);
+  font-weight: 600;
+}
+
+.stat-pill.is-review-l2 {
+  background: rgba(97, 85, 245, 0.13);
+  color: #4B3FE0;
+  font-weight: 600;
+}
+
+.fsrs-filter-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fsrs-disc-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fsrs-disc-filter-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.fsrs-stage-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-capsule);
+  line-height: 1.2;
+}
+
+.fsrs-stage-tag.is-aprendendo {
+  background: rgba(0, 136, 255, 0.11);
+  color: var(--apple-blue-selected);
+}
+
+.fsrs-stage-tag.is-praticando_l1 {
+  background: rgba(255, 141, 40, 0.14);
+  color: var(--apple-orange-ink);
+}
+
+.fsrs-stage-tag.is-praticando_l2 {
+  background: rgba(97, 85, 245, 0.13);
+  color: #4B3FE0;
+}
+
+.fsrs-prereq-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: var(--radius-capsule);
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--ink-muted);
+}
+
+.fsrs-prereq-pill.is-ready {
+  background: rgba(52, 199, 89, 0.13);
+  color: var(--apple-green-ink);
+  font-weight: 600;
+}
+
+.phase-count-badge.is-due-count {
+  background: rgba(255, 56, 60, 0.14);
+  color: var(--apple-red-ink);
 }
 
 @media (max-width: 900px) {

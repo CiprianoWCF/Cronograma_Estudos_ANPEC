@@ -14,8 +14,12 @@ import {
   normalizeFsrsRating,
 } from '../public/js/fsrs.js';
 import {
+  REVIEW_STAGES,
   computeFsrsQueue,
-  ensureModuleFsrsOnProgress,
+  ensureModuleStageFsrsOnProgress,
+  getItemReviewStage,
+  moduleHasReviewStage,
+  normalizeReviewStage,
   removeModuleFromFsrs,
   reviewModuleWithFsrs,
 } from '../public/js/state.js';
@@ -930,7 +934,12 @@ export async function startLocalApi({
           }
 
           if (nextDone >= itemRef.item.totalCount) {
-            ensureModuleFsrsOnProgress(draft, itemRef.mod.id, { todayIso: getLocalTodayIso() });
+            const itemStage = getItemReviewStage(itemRef.item);
+            if (itemStage) {
+              ensureModuleStageFsrsOnProgress(draft, itemRef.mod.id, itemStage, {
+                todayIso: getLocalTodayIso(),
+              });
+            }
           }
 
           return { result: { key, progress: next } };
@@ -948,11 +957,16 @@ export async function startLocalApi({
         const parsedUrl = new URL(req.url || '/reviews', 'http://127.0.0.1');
         const discParam = parsedUrl.searchParams.get('disciplineId') || 'all';
         const disciplineId = VALID_DISCIPLINE_IDS.has(discParam) ? discParam : 'all';
+        const stageParam = parsedUrl.searchParams.get('stage') || 'all';
+        const stage = stageParam === 'all' ? 'all' : normalizeReviewStage(stageParam) || 'all';
         const state = store.readState();
-        const queue = computeFsrsQueue(state, { disciplineId });
+        const queue = computeFsrsQueue(state, { stage, disciplineId });
         const serializeModule = (e) => ({
+          reviewKey: e.reviewKey,
           moduleId: e.moduleId,
           moduleName: e.mod.name,
+          stage: e.stage,
+          stageLabel: e.stageMeta.label,
           disciplineId: e.disc.id,
           disciplineName: e.disc.name,
           completionPct: e.completion.pct,
@@ -965,9 +979,11 @@ export async function startLocalApi({
         reply(200, {
           todayIso: queue.todayIso,
           retention: queue.retention,
+          stage: queue.activeStage,
           dueCount: queue.dueCount,
           totalScheduled: queue.totalScheduled,
-          totalModules: queue.totalModules,
+          scheduledByStage: queue.scheduledByStage,
+          dueByStage: queue.dueByStage,
           avgRetentionPct: queue.avgRetentionPct,
           overdue: queue.overdue.map(serializeModule),
           today: queue.today.map(serializeModule),
@@ -978,18 +994,27 @@ export async function startLocalApi({
       }
 
       if (pathname.startsWith('/reviews/')) {
-        const moduleId = pathname.slice('/reviews/'.length);
-        const modRef = getModuleRefById(moduleId);
-        if (!moduleId || !modRef) {
-          throw new ApiError(400, `Módulo "${moduleId}" não existe no currículo ANPEC.`);
+        const rawTarget = pathname.slice('/reviews/'.length);
+        const [rawModuleId, pathStageRaw] = rawTarget.split(':');
+        const modRef = getModuleRefById(rawModuleId);
+        if (!rawModuleId || !modRef) {
+          throw new ApiError(400, `Módulo "${rawModuleId}" não existe no currículo ANPEC.`);
         }
+        const parsedUrl = new URL(req.url || pathname, 'http://127.0.0.1');
+        const queryStageRaw = parsedUrl.searchParams.get('stage');
+
         if (req.method === 'DELETE') {
+          const stageInput = pathStageRaw || queryStageRaw || REVIEW_STAGES.APRENDENDO;
+          const stage = normalizeReviewStage(stageInput);
+          if (!stage) {
+            throw new ApiError(400, 'Campo "stage" inválido. Use "aprendendo", "praticando_l1" (l1) ou "praticando_l2" (l2).');
+          }
           const { result: deleted } = await store.mutateState((draft) => {
-            const ok = removeModuleFromFsrs(draft, moduleId);
+            const ok = removeModuleFromFsrs(draft, rawModuleId, stage);
             if (!ok) {
-              throw new ApiError(404, `Módulo "${moduleId}" não está agendado no ciclo de revisões.`);
+              throw new ApiError(404, `Revisão "${rawModuleId}:${stage}" não está agendada.`);
             }
-            return { result: { ok: true, moduleId } };
+            return { result: { ok: true, moduleId: rawModuleId, stage } };
           });
           onMutated();
           reply(200, deleted);
@@ -1003,6 +1028,14 @@ export async function startLocalApi({
         if (!isPlainObject(body)) {
           throw new ApiError(400, 'O corpo para /reviews/:moduleId deve ser um objeto JSON.');
         }
+        const stageInput = body.stage || pathStageRaw || queryStageRaw || REVIEW_STAGES.APRENDENDO;
+        const stage = normalizeReviewStage(stageInput);
+        if (!stage) {
+          throw new ApiError(400, 'Campo "stage" inválido. Use "aprendendo", "praticando_l1" (l1) ou "praticando_l2" (l2).');
+        }
+        if (!moduleHasReviewStage(modRef.mod, stage)) {
+          throw new ApiError(400, `O módulo "${rawModuleId}" não possui a etapa "${stage}".`);
+        }
         const rawRating = body.rating !== undefined ? body.rating : body.difficulty;
         const rating = normalizeFsrsRating(rawRating);
         if (!rating) {
@@ -1012,11 +1045,15 @@ export async function startLocalApi({
           );
         }
         const { result: reviewed } = await store.mutateState((draft) => {
-          const updated = reviewModuleWithFsrs(draft, moduleId, rating, { todayIso: getLocalTodayIso() });
-          const { intervalDays, disc, mod, ...persistedSrs } = updated;
+          const updated = reviewModuleWithFsrs(draft, rawModuleId, rating, {
+            stage,
+            todayIso: getLocalTodayIso(),
+          });
+          const { intervalDays, disc, mod, stage: resolvedStage, ...persistedSrs } = updated;
           return {
             result: {
-              moduleId,
+              moduleId: rawModuleId,
+              stage: resolvedStage,
               disciplineId: disc.id,
               moduleName: mod.name,
               srs: persistedSrs,
